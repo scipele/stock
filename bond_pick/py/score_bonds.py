@@ -205,12 +205,14 @@ def score_group(df, taxable_weights, ira_weights):
         call_type = row["Call_Type"]
         maturity = row["Maturity_Year"]
         bond_yield = row["Effective_Yield"]
+        yield_source = row["Yield_Source"]
 
         # Compare bonds with the same rating bucket
         # and callable classification.
         peers = df[
             (df["Rating_Bucket"] == rating_bucket)
             & (df["Call_Type"] == call_type)
+            & (df["Yield_Source"] == yield_source)
             & df["Effective_Yield"].notna()
         ].copy()
 
@@ -279,6 +281,13 @@ def score_group(df, taxable_weights, ira_weights):
         df.at[index, "Yield_Score"] = yield_score
         df.at[index, "Yield_Comparison_Status"] = comparison_status
 
+    # Give bonds with reported YTW priority over YTM fallback.
+    df["Yield_Source_Priority"] = np.where(
+        df["Yield_Source"] == "YTW",
+        1,
+        2
+    )
+
     # Calculate taxable scores.
     df["Taxable_Score"] = df.apply(
         lambda row: calculate_weighted_score(
@@ -295,21 +304,24 @@ def score_group(df, taxable_weights, ira_weights):
         axis=1
     )
 
-    # Sort by maturity and taxable score.
-    df = df.sort_values(
-        ["Maturity_Year", "Taxable_Score"],
-        ascending=[True, False]
+    # Calculate taxable ranks using yield-source priority first.
+    taxable_order = df.sort_values(
+        ["Maturity_Year", "Yield_Source_Priority", "Taxable_Score"],
+        ascending=[True, True, False]
     )
 
-    # Calculate rankings within each maturity year.
     df["Taxable_Rank"] = (
-        df.groupby("Maturity_Year")["Taxable_Score"]
-        .rank(method="first", ascending=False)
+        taxable_order.groupby("Maturity_Year").cumcount() + 1
+    )
+
+    # Calculate IRA ranks using yield-source priority first.
+    ira_order = df.sort_values(
+        ["Maturity_Year", "Yield_Source_Priority", "IRA_Score"],
+        ascending=[True, True, False]
     )
 
     df["IRA_Rank"] = (
-        df.groupby("Maturity_Year")["IRA_Score"]
-        .rank(method="first", ascending=False)
+        ira_order.groupby("Maturity_Year").cumcount() + 1
     )
 
     return df
@@ -631,18 +643,20 @@ def main():
         [
             "Selection_Sleeve",
             "Maturity_Year",
+            "Yield_Source_Priority",
             "Taxable_Score",
         ],
-        ascending=[True, True, False]
+        ascending=[True, True, True, False]
     )
 
     ira = combined.sort_values(
         [
             "Selection_Sleeve",
             "Maturity_Year",
+            "Yield_Source_Priority",
             "IRA_Score",
         ],
-        ascending=[True, True, False]
+        ascending=[True, True, True, False]
     )
 
     taxable.to_csv(
