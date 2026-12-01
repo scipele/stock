@@ -380,6 +380,10 @@ def build_account_portfolio(
     strategy,
     issuer_limit_pct,
     prefer_non_callable,
+    maturity_face_by_year,
+    maturity_targets,
+    global_face_tracker,
+    global_face_target,
 ):
     allocation_base = available_funds + existing_treasury
 
@@ -396,6 +400,24 @@ def build_account_portfolio(
 
     total_new_corporate = 0.0
 
+    pct_column = (
+        "taxable_pct"
+        if account_type_name == "taxable"
+        else "rollover_ira_pct"
+    )
+
+    score_column = (
+        "Taxable_Score"
+        if account_type_name == "taxable"
+        else "IRA_Score"
+    )
+
+    rank_column = (
+        "Taxable_Rank"
+        if account_type_name == "taxable"
+        else "IRA_Rank"
+    )
+
     # Existing Treasury target.
     for _, strategy_row in strategy.iterrows():
 
@@ -403,17 +425,13 @@ def build_account_portfolio(
             strategy_row["bond_category"]
         ).strip()
 
-        pct_column = (
-            "taxable_pct"
-            if account_type_name == "taxable"
-            else "rollover_ira_pct"
-        )
-
         allocation_pct = number(
             strategy_row[pct_column]
         )
 
-        target_amount = allocation_base * allocation_pct / 100
+        target_amount = (
+            allocation_base * allocation_pct / 100
+        )
 
         if category == "UST":
             additional_ust = max(
@@ -448,25 +466,12 @@ def build_account_portfolio(
 
             continue
 
-        # Corporate category target.
         category_target = target_amount
         category_purchased = 0.0
 
         pool = category_candidates(
             candidates,
             strategy_row
-        )
-
-        score_column = (
-            "Taxable_Score"
-            if account_type_name == "taxable"
-            else "IRA_Score"
-        )
-
-        rank_column = (
-            "Taxable_Rank"
-            if account_type_name == "taxable"
-            else "IRA_Rank"
         )
 
         pool["Selection_Score"] = pd.to_numeric(
@@ -483,24 +488,55 @@ def build_account_portfolio(
             pool["Call_Type"] != "Non-Callable"
         ).astype(int)
 
-        pool = pool.sort_values(
-            [
-                "Selection_Score",
-                "Yield_Source_Priority",
-                "NonCallable_Priority",
-                "Selection_Rank",
-            ],
-            ascending=[False, True, True, True]
-        )
-
-        for _, bond in pool.iterrows():
+        # Re-sort after every purchase because the combined
+        # maturity-year deficits change as bonds are selected.
+        while not pool.empty:
 
             remaining_target = (
                 category_target - category_purchased
             )
 
-            if remaining_target <= 0:
+            remaining_global_face = (
+                global_face_target
+                - global_face_tracker["total"]
+            )
+
+            if remaining_target <= 0 or remaining_global_face < 1000:
                 break
+
+            pool = pool.copy()
+
+            pool["Maturity_Deficit"] = (
+                pool["Maturity_Year"].apply(
+                    lambda year: (
+                        maturity_targets.get(year, 0)
+                        - maturity_face_by_year.get(year, 0)
+                    )
+                )
+            )
+
+            # Do not purchase more bonds in years that have
+            # already reached their target.
+            pool = pool[
+                pool["Maturity_Deficit"] > 0
+            ].copy()
+
+            if pool.empty:
+                break
+
+            pool = pool.sort_values(
+                [
+                    "Maturity_Deficit",
+                    "Selection_Score",
+                    "Yield_Source_Priority",
+                    "NonCallable_Priority",
+                    "Selection_Rank",
+                ],
+                ascending=[False, False, True, True, True]
+            )
+
+            bond = pool.iloc[0]
+            pool = pool.iloc[1:].copy()
 
             issuer = bond["Issuer"]
             parent = bond["Parent_Company"]
@@ -513,13 +549,24 @@ def build_account_portfolio(
                 parent, 0
             )
 
-            issuer_remaining = issuer_limit - issuer_used
-            parent_remaining = issuer_limit - parent_used
+            issuer_remaining = (
+                issuer_limit - issuer_used
+            )
 
-            available_capital = min(
-                remaining_target,
-                issuer_remaining,
-                parent_remaining,
+            parent_remaining = (
+                issuer_limit - parent_used
+            )
+
+            available_capital = remaining_target
+
+            issuer_units = max(
+                0,
+                int(issuer_remaining // 1000)
+            )
+
+            parent_units = max(
+                0,
+                int(parent_remaining // 1000)
             )
 
             unit_cost = cost_per_1000(bond)
@@ -572,25 +619,49 @@ def build_account_portfolio(
                 available_capital // unit_cost
             )
 
+            # Bond face value is purchased in $1,000 units.
+            # Ceiling permits the closest $1,000 increment
+            # when the annual target falls between increments.
+            maturity_deficit = (
+                maturity_targets[bond["Maturity_Year"]]
+                - maturity_face_by_year.get(
+                    bond["Maturity_Year"], 0
+                )
+            )
+
+            maturity_units = math.ceil(
+                maturity_deficit / 1000
+            )
+
+            global_units = int(
+                remaining_global_face // 1000
+            )
+
             purchase_units = min(
                 maximum_units,
-                affordable_units
+                affordable_units,
+                maturity_units,
+                global_units,
+                issuer_units,
+                parent_units,
             )
 
             if purchase_units < minimum_units:
-                reason = "Issuer limit or category budget below minimum purchase"
-
                 rejected.append({
                     "Account": account_name,
                     "Category": category,
                     "CUSIP": bond["CUSIP"],
                     "Description": bond["Description"],
-                    "Rejected_Reason": reason,
+                    "Rejected_Reason": (
+                        "Issuer limit, category budget, "
+                        "or maturity target below minimum purchase"
+                    ),
                 })
                 continue
 
             purchase_cost = purchase_units * unit_cost
             face_value = purchase_units * 1000
+            maturity_year = int(bond["Maturity_Year"])
 
             portfolio.append({
                 "Account": account_name,
@@ -604,7 +675,7 @@ def build_account_portfolio(
                 "Rating_Bucket": bond["Rating_Bucket"],
                 "Call_Type": bond["Call_Type"],
                 "Yield_Source": bond["Yield_Source"],
-                "Maturity_Year": bond["Maturity_Year"],
+                "Maturity_Year": maturity_year,
                 "Effective_Yield": bond["Effective_Yield"],
                 "Selection_Score": bond[score_column],
                 "Selection_Rank": bond[rank_column],
@@ -616,15 +687,23 @@ def build_account_portfolio(
             })
 
             issuer_exposure[issuer] = (
-                issuer_used + purchase_cost
+                issuer_used + face_value
             )
 
             parent_exposure[parent] = (
-                parent_used + purchase_cost
+                parent_used + face_value
             )
-
+            
             category_purchased += purchase_cost
             total_new_corporate += purchase_cost
+
+            # Shared combined portfolio maturity tracking.
+            maturity_face_by_year[maturity_year] = (
+                maturity_face_by_year.get(maturity_year, 0)
+                + face_value
+            )
+
+            global_face_tracker["total"] += face_value
 
         category_unfilled = max(
             0,
@@ -685,6 +764,31 @@ def main():
     target_years = parse_years(
         settings["target_maturity_years"]
     )
+
+    corporate_face_target = number(
+        settings.get("corporate_face_target", 695000),
+        695000
+    )
+
+    if not target_years:
+        raise ValueError("No target maturity years configured.")
+
+    annual_maturity_target = (
+        corporate_face_target / len(target_years)
+    )
+
+    maturity_targets = {
+        year: annual_maturity_target
+        for year in target_years
+    }
+
+    # Shared across taxable and IRA selections.
+    maturity_face_by_year = {
+        year: 0
+        for year in target_years
+    }
+
+    global_face_tracker = {"total": 0}
 
     min_rating = settings.get(
         "min_credit_rating",
@@ -752,6 +856,10 @@ def main():
         strategy,
         issuer_limit_pct,
         prefer_non_callable,
+        maturity_face_by_year,
+        maturity_targets,
+        global_face_tracker,
+        corporate_face_target,
     )
 
     # IRA PORTFOLIO
@@ -764,6 +872,10 @@ def main():
         strategy,
         issuer_limit_pct,
         prefer_non_callable,
+        maturity_face_by_year,
+        maturity_targets,
+        global_face_tracker,
+        corporate_face_target,
     )
 
     taxable_portfolio = taxable_results[0]
@@ -832,6 +944,46 @@ def main():
             )
         )
 
+        # COMBINED MATURITY TARGET REPORT
+        combined_maturities = (
+            all_portfolios.groupby("Maturity_Year")["Face_Value"]
+            .sum()
+        )
+
+        maturity_target_report = pd.DataFrame({
+            "Maturity_Year": sorted(target_years)
+        })
+
+        maturity_target_report["Target_Face_Value"] = (
+            annual_maturity_target
+        )
+
+        maturity_target_report["Actual_Face_Value"] = (
+            maturity_target_report["Maturity_Year"]
+            .map(combined_maturities)
+            .fillna(0)
+        )
+
+        maturity_target_report["Variance"] = (
+            maturity_target_report["Actual_Face_Value"]
+            - maturity_target_report["Target_Face_Value"]
+        )
+
+        maturity_target_report["Status"] = (
+            maturity_target_report["Variance"].apply(
+                lambda x: (
+                    "Above target" if x > 0
+                    else "Below target" if x < 0
+                    else "On target"
+                )
+            )
+        )
+
+        maturity_target_report.to_csv(
+            OUTPUT_DIR / "portfolio_maturity_targets.csv",
+            index=False
+        )
+
         issuer_report.to_csv(
             OUTPUT_DIR / "portfolio_issuer_concentration.csv",
             index=False
@@ -871,6 +1023,11 @@ def main():
 
         pd.DataFrame().to_csv(
             OUTPUT_DIR / "portfolio_maturity_ladder.csv",
+            index=False
+        )
+
+        pd.DataFrame().to_csv(
+            OUTPUT_DIR / "portfolio_maturity_targets.csv",
             index=False
         )
 
@@ -930,6 +1087,14 @@ def main():
 
     print(
         f"IRA additional UST target:     ${ira_ust_gap:,.2f}"
+    )
+
+    print(
+        f"Combined corporate face target: ${corporate_face_target:,.2f}"
+    )
+
+    print(
+        f"Annual maturity target:         ${annual_maturity_target:,.2f}"
     )
 
     print()
