@@ -9,8 +9,7 @@ import yfinance as yf
 
 
 def generate_exact_historical_chart():
-    """Fetches real weekly historical S&P 500 data from 1995 through the current date
-
+    """Fetches real daily historical S&P 500 data from 1995 through the current date
     using Yahoo Finance, calculates an adaptive intrinsic value baseline, and
     exports both the CSV dataset and tracking chart.
     """
@@ -36,9 +35,9 @@ def generate_exact_historical_chart():
     if isinstance(sp500_raw.columns, pd.MultiIndex):
         sp500_raw.columns = sp500_raw.columns.get_level_values(0)
 
-    # Resample daily closes to weekly Friday closes (W-FRI) to maintain exact weekly cadence
+    # ---- CHANGE 1: Use daily closes instead of weekly Friday closes ----
     df = pd.DataFrame()
-    df["Market_Price"] = sp500_raw["Close"].resample("W-FRI").last().dropna()
+    df["Market_Price"] = sp500_raw["Close"].dropna()
     df["Market_Price"] = np.round(df["Market_Price"], 2)
 
     anchor_date = df.index[0]
@@ -73,16 +72,17 @@ def generate_exact_historical_chart():
     node_dates = pd.to_datetime(list(intrinsic_nodes.keys()))
     node_values = list(intrinsic_nodes.values())
 
-    # Compute 1-dimensional week offsets relative to anchor_date
-    node_offsets = [(d - anchor_date).days // 7 for d in node_dates]
-    target_offsets = [(d - anchor_date).days // 7 for d in df.index]
+    # ---- CHANGE 2: Use day offsets instead of week offsets ----
+    node_offsets = [(d - anchor_date).days for d in node_dates]
+    target_offsets = [(d - anchor_date).days for d in df.index]
 
     pchip_intrinsic = PchipInterpolator(node_offsets, node_values)
     df["Intrinsic_Value"] = np.round(pchip_intrinsic(target_offsets), 2)
 
-    # Apply rolling center window to smooth transitions
+    # ---- CHANGE 3: Roughly equivalent smoothing window (≈6 months of trading days) ----
+    # Original was 26 weeks. 26 weeks ≈ 130 trading days.
     df["Intrinsic_Value"] = np.round(
-        df["Intrinsic_Value"].rolling(window=26, min_periods=1, center=True).mean(),
+        df["Intrinsic_Value"].rolling(window=130, min_periods=1, center=True).mean(),
         2,
     )
     df["Premium_Discount_Pct"] = np.round(
@@ -98,11 +98,11 @@ def generate_exact_historical_chart():
     ]
     df_output["Date"] = pd.to_datetime(df_output["Date"]).dt.strftime("%Y-%m-%d")
 
-    csv_path = os.path.join(output_dir, "sp500_intrinsic_data.csv")
+    csv_path = os.path.join(output_dir, "sp500_intrinsic_data_daily.csv")  # optional rename
     df_output[
         ["Date", "Market_Price", "Intrinsic_Value", "Premium_Discount_Pct"]
     ].to_csv(csv_path, index=False)
-    print(f"[✓] Real S&P 500 data spreadsheet saved: {csv_path}")
+    print(f"[✓] Real S&P 500 daily data spreadsheet saved: {csv_path}")
 
     # 4. Generate high-precision linear layout tracking chart canvas
     fig, (ax1, ax2) = plt.subplots(
@@ -117,10 +117,10 @@ def generate_exact_historical_chart():
     ax1.plot(
         df.index,
         df["Market_Price"],
-        label="Actual S&P 500 Weekly Closing Price",
+        label="Actual S&P 500 Daily Closing Price",          # updated label
         color="#1a5f7a",
-        linewidth=1.1,
-        alpha=0.9,
+        linewidth=0.9,                                       # slightly thinner for daily density
+        alpha=0.85,
     )
     ax1.plot(
         df.index,
@@ -128,7 +128,7 @@ def generate_exact_historical_chart():
         label="Adaptive Intrinsic Baseline",
         color="#c84b31",
         linestyle="--",
-        linewidth=1.8,
+        linewidth=1.6,
     )
 
     # Dynamically set Y-axis upper limit to fit the highest recorded value comfortably
@@ -157,7 +157,7 @@ def generate_exact_historical_chart():
     ax1.grid(True, which="major", linestyle="-", alpha=0.5, color="#b0b0b0")
     ax1.grid(True, which="minor", linestyle=":", alpha=0.3, color="#d3d3d3")
 
-    # Helper to find nearest weekly date & actual price for annotations
+    # Helper to find nearest daily date & actual price for annotations
     def get_nearest_point(target_str):
         nearest_idx = df.index.get_indexer(
             [pd.Timestamp(target_str)], method="nearest"
@@ -173,19 +173,19 @@ def generate_exact_historical_chart():
     ax1.annotate(
         f"Mar 2000 Peak\n({val_2000:,.2f})",
         xy=(dt_2000, val_2000),
-        xytext=(dt_2000 - pd.Timedelta(weeks=60), val_2000 + 1200),
+        xytext=(dt_2000 - pd.Timedelta(days=420), val_2000 + 1200),
         arrowprops=dict(facecolor="black", arrowstyle="->", lw=1.0),
     )
     ax1.annotate(
         f"Mar 2009 Bottom\n({val_2009:,.2f})",
         xy=(dt_2009, val_2009),
-        xytext=(dt_2009 - pd.Timedelta(weeks=50), val_2009 + 1200),
+        xytext=(dt_2009 - pd.Timedelta(days=350), val_2009 + 1200),
         arrowprops=dict(facecolor="black", arrowstyle="->", lw=1.0),
     )
     ax1.annotate(
         f"Latest ({latest_date.strftime('%b %d, %Y')})\n({latest_price:,.2f})",
         xy=(latest_date, latest_price),
-        xytext=(latest_date - pd.Timedelta(weeks=110), latest_price - 600),
+        xytext=(latest_date - pd.Timedelta(days=770), latest_price - 600),
         arrowprops=dict(facecolor="red", edgecolor="red", arrowstyle="->", lw=1.2),
     )
 
@@ -226,7 +226,7 @@ def generate_exact_historical_chart():
     ax2.grid(True, which="minor", linestyle=":", alpha=0.2, color="#e0e0e0")
 
     plt.tight_layout()
-    chart_path = os.path.join(output_dir, "sp500_intrinsic_chart.png")
+    chart_path = os.path.join(output_dir, "sp500_intrinsic_chart_daily.png")  # optional rename
     plt.savefig(chart_path, dpi=180, bbox_inches="tight")
     plt.close()
     print(f"[✓] Chart asset successfully generated at: {chart_path}")
