@@ -35,7 +35,11 @@ fi
 
 echo
 echo "Opening graph artifact..."
-xdg-open "$OUTPUT_DIR/sp500_intrinsic_chart.png" >/dev/null 2>&1 &
+if [ -f "$OUTPUT_DIR/sp500_intrinsic_chart_daily_linear.png" ]; then
+    xdg-open "$OUTPUT_DIR/sp500_intrinsic_chart_daily_linear.png" >/dev/null 2>&1 &
+elif [ -f "$OUTPUT_DIR/sp500_intrinsic_chart_daily.png" ]; then
+    xdg-open "$OUTPUT_DIR/sp500_intrinsic_chart_daily.png" >/dev/null 2>&1 &
+fi
 
 echo
 read -p "Press Enter to close this terminal..."
