@@ -293,6 +293,62 @@ def download_close_lookup(symbol, start_date, end_date):
     return {}
 
 
+def download_open_close_lookup(symbol, start_date, end_date):
+    if yf is None:
+        raise SystemExit("ERROR: yfinance is required to compute unrealized gain/loss.")
+
+    fetch_start = (start_date - timedelta(days=30)).isoformat()
+    fetch_end = (end_date + timedelta(days=1)).isoformat()
+    for candidate in yfinance_symbol_candidates(symbol):
+        data = yf.download(
+            candidate,
+            start=fetch_start,
+            end=fetch_end,
+            auto_adjust=False,
+            actions=False,
+            progress=False,
+            threads=False,
+        )
+
+        if data is None or data.empty or "Open" not in data or "Close" not in data:
+            continue
+
+        open_data = data["Open"]
+        close_data = data["Close"]
+
+        if hasattr(open_data, "columns"):
+            if len(open_data.columns) == 0:
+                continue
+            open_data = open_data.iloc[:, 0]
+        if hasattr(close_data, "columns"):
+            if len(close_data.columns) == 0:
+                continue
+            close_data = close_data.iloc[:, 0]
+
+        open_close_by_day = {}
+        for ts, close in close_data.items():
+            try:
+                open_price = float(open_data.loc[ts])
+                close_price = float(close)
+            except (TypeError, ValueError, KeyError):
+                continue
+
+            if (
+                open_price != open_price
+                or close_price != close_price
+                or open_price <= 0.0
+            ):
+                continue
+
+            day_key = getattr(ts, "date", lambda: ts)()
+            open_close_by_day[day_key] = {"open": open_price, "close": close_price}
+
+        if open_close_by_day:
+            return open_close_by_day
+
+    return {}
+
+
 def build_daily_price_lookup(symbols, start_date, end_date):
     price_history = {}
     for symbol in symbols:
@@ -448,51 +504,122 @@ def build_benchmark_series(symbol, start_date, end_date, daily_invested_capital)
     if len(normalized_daily_capital) < days:
         normalized_daily_capital.extend([0.0] * (days - len(normalized_daily_capital)))
 
-    close_by_day = download_close_lookup(symbol, start_date, end_date)
-    if not close_by_day:
+    open_close_by_day = download_open_close_lookup(symbol, start_date, end_date)
+    if not open_close_by_day:
         return [0.0] * days, None, None
-
-    filled = {}
-    last_close = None
-    day = start_date
-    while day <= end_date:
-        if day in close_by_day:
-            last_close = close_by_day[day]
-        filled[day] = last_close
-        day += timedelta(days=1)
 
     entry_day = None
     entry_price = None
-    day = start_date
-    while day <= end_date:
-        price = filled.get(day)
-        if price is not None and price > 0:
-            entry_day = day
-            entry_price = float(price)
-            break
-        day += timedelta(days=1)
-
-    if entry_price is None or entry_price <= 0:
-        return [0.0] * days, None, None
-
     series = []
-    running_capital_sum = 0.0
-    day_count = 0
+    cumulative_pnl = 0.0
+    shares = 0.0
+    prev_market_close = None
+    prev_day_capital = None
+    pending_capital_flow = 0.0
+    debug_rows = []
     day = start_date
     day_index = 0
     while day <= end_date:
-        running_capital_sum += normalized_daily_capital[day_index]
-        day_count += 1
-        cumulative_avg_capital = running_capital_sum / day_count if day_count > 0 else 0.0
+        capital = normalized_daily_capital[day_index]
+        open_price = None
+        close_price = None
+        prev_close_for_day = None
+        day_pnl = 0.0
+        capital_flow = 0.0
+        applied_capital_flow = 0.0
+        shares_before = shares
+        shares_after_rebalance = shares
+        shares_after = shares
+        status = "NO_MARKET_DATA"
 
-        price = filled.get(day)
-        if price is None or cumulative_avg_capital <= 0.0:
-            series.append(0.0)
-        else:
-            entry_return = (float(price) / entry_price) - 1.0
-            series.append(round(cumulative_avg_capital * entry_return, 2))
+        if prev_day_capital is not None:
+            capital_flow = capital - prev_day_capital
+            pending_capital_flow += capital_flow
+        prev_day_capital = capital
+
+        day_prices = open_close_by_day.get(day)
+        if day_prices is not None:
+            open_price = float(day_prices["open"])
+            close_price = float(day_prices["close"])
+            if open_price > 0.0 and close_price > 0.0:
+                if entry_day is None:
+                    entry_day = day
+                    entry_price = open_price
+                    shares_before = capital / open_price if capital > 0.0 else 0.0
+                    shares = shares_before
+                    shares_after_rebalance = shares
+                    day_pnl = shares_before * (close_price - open_price)
+                    shares_after = shares
+                    pending_capital_flow = 0.0
+                    status = "FIRST_DAY_OPEN_CLOSE"
+                else:
+                    prev_close_for_day = prev_market_close
+                    shares_before = shares
+                    if (
+                        prev_market_close is not None
+                        and prev_market_close > 0.0
+                    ):
+                        applied_capital_flow = pending_capital_flow
+                        if abs(applied_capital_flow) > EPSILON:
+                            shares += applied_capital_flow / prev_market_close
+                        shares_after_rebalance = shares
+                        day_pnl = shares * (close_price - prev_market_close)
+                        shares_after = shares
+                        pending_capital_flow = 0.0
+                        status = "PREV_CLOSE_TO_CLOSE"
+                    else:
+                        shares_after_rebalance = shares
+                        shares_after = shares
+                        status = "MISSING_PREV_CLOSE"
+                prev_market_close = close_price
+
+        cumulative_pnl += day_pnl
+        series.append(round(cumulative_pnl, 2))
+        debug_rows.append(
+            {
+                "day": day,
+                "open": open_price,
+                "close": close_price,
+                "prev_close": prev_close_for_day,
+                "capital": capital,
+                "capital_flow": capital_flow,
+                "applied_capital_flow": applied_capital_flow,
+                "shares_before": shares_before,
+                "shares_after_rebalance": shares_after_rebalance,
+                "shares_after": shares_after,
+                "day_pnl": day_pnl,
+                "cumulative": cumulative_pnl,
+                "status": status,
+            }
+        )
         day += timedelta(days=1)
         day_index += 1
+
+    print()
+    print(f"DEBUG {symbol} benchmark inputs/results:")
+    print(
+        "date|open|close|prev_close|daily_invested_capital|capital_flow|applied_capital_flow|shares_before|shares_after_rebalance|shares_after_close|daily_benchmark_gain_loss|cumulative_pnl|status"
+    )
+    for row in debug_rows:
+        open_text = "" if row["open"] is None else f"{row['open']:.2f}"
+        close_text = "" if row["close"] is None else f"{row['close']:.2f}"
+        prev_close_text = "" if row["prev_close"] is None else f"{row['prev_close']:.2f}"
+        print(
+            f"{row['day'].isoformat()}|"
+            f"{open_text}|"
+            f"{close_text}|"
+            f"{prev_close_text}|"
+            f"{row['capital']:.2f}|"
+            f"{row['capital_flow']:.2f}|"
+            f"{row['applied_capital_flow']:.2f}|"
+            f"{row['shares_before']:.8f}|"
+            f"{row['shares_after_rebalance']:.8f}|"
+            f"{row['shares_after']:.8f}|"
+            f"{row['day_pnl']:.2f}|"
+            f"{row['cumulative']:.2f}|"
+            f"{row['status']}"
+        )
+    print()
 
     return series, entry_day, entry_price
 
@@ -605,6 +732,17 @@ def compute_realized_metrics(transactions_file, start_date, end_date):
     days_in_period = period_days + 1
 
     running_cost_basis = 0.0
+    known_cost_basis_days = sorted(end_of_day_cost_basis.keys())
+    if known_cost_basis_days:
+        seed_day = None
+        for d in known_cost_basis_days:
+            if d <= start_date:
+                seed_day = d
+            else:
+                break
+        if seed_day is not None:
+            running_cost_basis = end_of_day_cost_basis[seed_day]
+
     total_cost_basis = 0.0
     day = start_date
     while day <= end_date:
@@ -615,13 +753,43 @@ def compute_realized_metrics(transactions_file, start_date, end_date):
 
     avg_all_holdings_cost_basis = total_cost_basis / days_in_period if days_in_period > 0 else 0.0
     daily_invested_capital = []
+
     running_cost_basis = 0.0
+    if known_cost_basis_days:
+        seed_day = None
+        for d in known_cost_basis_days:
+            if d <= start_date:
+                seed_day = d
+            else:
+                break
+        if seed_day is not None:
+            running_cost_basis = end_of_day_cost_basis[seed_day]
+
     day = start_date
     while day <= end_date:
         if day in end_of_day_cost_basis:
             running_cost_basis = end_of_day_cost_basis[day]
         daily_invested_capital.append(running_cost_basis)
         day += timedelta(days=1)
+
+    print()
+    print(
+        f"DEBUG daily_invested_capital ({start_date.isoformat()} -> {end_date.isoformat()}):"
+    )
+    print("date|daily_invested_capital|daily_cost_basis_change")
+    day = start_date
+    prev_capital = None
+    for capital in daily_invested_capital:
+        if prev_capital is None:
+            capital_change = 0.0
+        else:
+            capital_change = capital - prev_capital
+        print(f"{day.isoformat()}|{capital:.2f}|{capital_change:.2f}")
+        prev_capital = capital
+        day += timedelta(days=1)
+    if daily_invested_capital:
+        print(f"ENDING_COST_BASIS|{daily_invested_capital[-1]:.2f}")
+    print()
 
     trade_days = sorted(set(daily_buy_notional.keys()) | set(daily_sell_notional.keys()))
     avg_trading_capital = avg_all_holdings_cost_basis
@@ -1045,7 +1213,7 @@ compare_chart_svg = build_cumulative_compare_chart(
 
 if realized_metrics and realized_metrics["cagr"] is not None:
     voo_summary_text = (
-        f"VOO Benchmark Gain/Loss (using cumulative daily avg invested capital): {fmt_total(voo_benchmark_series[-1] if voo_benchmark_series else 0.0)}"
+        f"VOO Benchmark Gain/Loss (share-model: first day open→close, then previous close→current close with capital-flow share adjustments): {fmt_total(voo_benchmark_series[-1] if voo_benchmark_series else 0.0)}"
     )
     if voo_entry_day is not None and voo_entry_price is not None:
         voo_summary_text += f" (entry {voo_entry_day.isoformat()} @ {voo_entry_price:,.2f})"
