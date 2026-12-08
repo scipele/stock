@@ -5,8 +5,8 @@
 #
 # Usage:
 #   ./run_bond_calc.sh
-#       → auto-finds the newest All-Accounts-Positions-YYYY-MM-DD-HHMMSS.csv
-#         in the current directory, ~/Downloads, ~/Desktop, or the project.
+#       → auto-finds the newest All-Accounts-Positions-*.csv
+#         in the current directory and ~/Downloads.
 #
 #   ./run_bond_calc.sh --dir ~/Downloads
 #       → search only that directory for the latest matching CSV
@@ -42,8 +42,26 @@ echo "  Python: ${VENV_PYTHON}"
 echo "  Output: ${OUT_DIR}"
 echo
 
+HAS_INPUT_OR_DIR=0
+for arg in "$@"; do
+  case "$arg" in
+    -i|--input|-d|--dir|--input=*|--dir=*)
+      HAS_INPUT_OR_DIR=1
+      ;;
+  esac
+done
+
+EXTRA_SEARCH_ARGS=()
+if [[ "${HAS_INPUT_OR_DIR}" -eq 0 ]]; then
+  EXTRA_SEARCH_ARGS=(
+    --dir "${PWD}"
+    --dir "${HOME}/Downloads"
+  )
+fi
+
 "${VENV_PYTHON}" "${PY_DIR}/bond_calculator.py" \
   --outdir "${OUT_DIR}" \
+  "${EXTRA_SEARCH_ARGS[@]}" \
   "$@"
 
 echo

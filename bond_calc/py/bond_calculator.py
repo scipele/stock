@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from io import StringIO
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -30,6 +30,7 @@ from scipy.optimize import brentq
 # ---------------------------------------------------------------------------
 VALUATION_DATE = date(2026, 11, 24)  # as-of date from the positions header
 DAY_COUNT = 365.25                   # for year fractions / CAGR
+INVALID_SHEET_CHARS = re.compile(r"[\\/*?:\[\]]")
 
 
 # ---------------------------------------------------------------------------
@@ -424,12 +425,67 @@ def plot_cashflows(df: pd.DataFrame, bonds: List[Bond], out_path: Path) -> None:
     ax1.set_xlabel("Period (yyyy_mm)")
     ax1.set_ylabel("Cash Flow ($)")
     ax1.set_title("Bond Cash Flows by Period (Stacked) + Cumulative")
-    ax1.tick_params(axis="x", rotation=45)
+    ax1.tick_params(axis="x", labelsize=6)
+    plt.setp(ax1.get_xticklabels(), rotation=90, ha="right")
+
+    years = [p.split("_", 1)[0] for p in periods]
+    for i in range(1, len(years)):
+        if years[i] != years[i - 1]:
+            ax1.axvline(i - 0.5, color="gray", linestyle="--", linewidth=0.8, alpha=0.6)
+
     ax1.legend(loc="upper left", fontsize=8)
     ax1.grid(axis="y", alpha=0.3)
 
     ax2 = ax1.twinx()
     ax2.plot(periods, df["Cumulative"].values, color="black", linewidth=2.0, marker="o", markersize=4, label="Cumulative")
+    ax2.set_ylabel("Cumulative Cash Flow ($)")
+    ax2.legend(loc="upper right")
+
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Chart written: {out_path}")
+
+
+def plot_cashflows_by_year(df: pd.DataFrame, out_path: Path) -> None:
+    """Aggregated annual cash-flow chart with annual and cumulative totals."""
+    df_year = df.copy()
+    df_year["Year"] = df_year.index.to_series().str.slice(0, 4)
+    year_totals = df_year.groupby("Year", sort=True)["Total"].sum()
+    year_cumulative = year_totals.cumsum()
+
+    years = year_totals.index.tolist()
+
+    fig, ax1 = plt.subplots(figsize=(12, 6))
+    bars = ax1.bar(years, year_totals.values, color="#4C78A8", width=0.7, label="Annual Total")
+    ax1.set_xlabel("Year")
+    ax1.set_ylabel("Annual Cash Flow ($)")
+    ax1.set_title("Bond Cash Flows by Year (Aggregated)")
+    ax1.tick_params(axis="x", labelsize=9)
+    plt.setp(ax1.get_xticklabels(), rotation=90, ha="right")
+
+    max_abs_total = max(abs(v) for v in year_totals.values) if len(year_totals) else 0.0
+    label_offset = max_abs_total * 0.01 if max_abs_total else 1.0
+    for bar, value in zip(bars, year_totals.values):
+        x = bar.get_x() + bar.get_width() / 2
+        y = bar.get_height()
+        va = "bottom" if y >= 0 else "top"
+        y_text = y + label_offset if y >= 0 else y - label_offset
+        ax1.text(x, y_text, f"${value:,.0f}", ha="center", va=va, fontsize=8)
+
+    ax1.grid(axis="y", alpha=0.3)
+    ax1.legend(loc="upper left")
+
+    ax2 = ax1.twinx()
+    ax2.plot(
+        years,
+        year_cumulative.values,
+        color="black",
+        linewidth=2.0,
+        marker="o",
+        markersize=4,
+        label="Cumulative",
+    )
     ax2.set_ylabel("Cumulative Cash Flow ($)")
     ax2.legend(loc="upper right")
 
@@ -445,6 +501,22 @@ def write_excel(
     bonds: List[Bond],
     out_path: Path,
 ) -> None:
+    def make_sheet_name(raw_name: str, used_names: Set[str]) -> str:
+        cleaned = INVALID_SHEET_CHARS.sub("_", raw_name).strip()
+        if not cleaned:
+            cleaned = "Bond"
+
+        cleaned = cleaned[:31]
+        candidate = cleaned
+        suffix_number = 2
+        while candidate in used_names:
+            suffix = f"_{suffix_number}"
+            candidate = f"{cleaned[:31 - len(suffix)]}{suffix}"
+            suffix_number += 1
+        used_names.add(candidate)
+        return candidate
+
+    used_names: Set[str] = {"Summary", "CashFlows_by_Period"}
     with pd.ExcelWriter(out_path, engine="openpyxl") as writer:
         summary.to_excel(writer, sheet_name="Summary", index=False)
         cf_table.to_excel(writer, sheet_name="CashFlows_by_Period")
@@ -457,7 +529,7 @@ def write_excel(
                 ]
             )
             detail["Cumulative"] = detail["CashFlow"].cumsum()
-            sheet = b.symbol[:31]
+            sheet = make_sheet_name(b.symbol, used_names)
             detail.to_excel(writer, sheet_name=sheet, index=False)
     print(f"Excel written: {out_path}")
 
@@ -466,15 +538,40 @@ def write_excel(
 # Locate latest positions file
 # ---------------------------------------------------------------------------
 POSITIONS_PATTERN = re.compile(
-    r"^All-Accounts-Positions-(\d{4})-(\d{2})-(\d{2})-(\d{6})\.csv$",
+    r"^All-Accounts-Positions-(\d{4})-(\d{2})-(\d{2})(?:-(\d{6}))?\.csv$",
     re.IGNORECASE,
 )
 
 
+def parse_positions_filename_timestamp(name: str) -> Optional[Tuple[str, date]]:
+    """
+    Parse a positions filename and return:
+      (sortable_key_YYYYMMDDHHMMSS, file_date)
+    Supports:
+      All-Accounts-Positions-YYYY-MM-DD.csv
+      All-Accounts-Positions-YYYY-MM-DD-HHMMSS.csv
+    """
+    m = POSITIONS_PATTERN.match(name)
+    if not m:
+        return None
+
+    try:
+        y = int(m.group(1))
+        mo = int(m.group(2))
+        dy = int(m.group(3))
+        dt = date(y, mo, dy)
+    except ValueError:
+        return None
+
+    hhmmss = m.group(4) if m.group(4) is not None else "000000"
+    key = f"{y:04d}{mo:02d}{dy:02d}{hhmmss}"
+    return key, dt
+
+
 def find_latest_positions_file(search_dirs: List[Path]) -> Optional[Path]:
     """
-    Find the newest All-Accounts-Positions-YYYY-MM-DD-HHMMSS.csv
-    across the given directories.  Newest is determined by the date+time
+    Find the newest All-Accounts-Positions-*.csv
+    across the given directories. Newest is determined by the date/time
     embedded in the filename (not mtime).
     """
     candidates: List[Tuple[str, Path]] = []
@@ -482,10 +579,9 @@ def find_latest_positions_file(search_dirs: List[Path]) -> Optional[Path]:
         if not d.is_dir():
             continue
         for p in d.glob("All-Accounts-Positions-*.csv"):
-            m = POSITIONS_PATTERN.match(p.name)
-            if m:
-                # key = YYYYMMDDHHMMSS for correct chronological sort
-                key = "".join(m.groups())
+            parsed = parse_positions_filename_timestamp(p.name)
+            if parsed is not None:
+                key, _ = parsed
                 candidates.append((key, p))
     if not candidates:
         return None
@@ -494,14 +590,12 @@ def find_latest_positions_file(search_dirs: List[Path]) -> Optional[Path]:
 
 
 def guess_valuation_from_filename(path: Path) -> Optional[date]:
-    """Pull the as-of date from All-Accounts-Positions-YYYY-MM-DD-....csv"""
-    m = POSITIONS_PATTERN.match(path.name)
-    if m:
-        try:
-            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-        except ValueError:
-            return None
-    return None
+    """Pull the as-of date from an All-Accounts-Positions-*.csv filename."""
+    parsed = parse_positions_filename_timestamp(path.name)
+    if parsed is None:
+        return None
+    _, dt = parsed
+    return dt
 
 
 # ---------------------------------------------------------------------------
@@ -513,7 +607,7 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  # Auto-find newest All-Accounts-Positions-*.csv in cwd and common folders
+  # Auto-find newest All-Accounts-Positions-*.csv in current folder
   python3 bond_calculator.py
 
   # Search a specific directory for the latest positions file
@@ -528,6 +622,7 @@ Examples:
         type=Path,
         default=None,
         help="Explicit path to positions CSV/text. If omitted, the newest "
+             "All-Accounts-Positions-YYYY-MM-DD(.csv) or "
              "All-Accounts-Positions-YYYY-MM-DD-HHMMSS.csv is used.",
     )
     parser.add_argument(
@@ -536,8 +631,7 @@ Examples:
         action="append",
         default=None,
         help="Directory to search for All-Accounts-Positions-*.csv "
-             "(can be repeated). Defaults: current dir, ~/Downloads, "
-             "~/Desktop, project root.",
+             "(can be repeated). Default: current directory only.",
     )
     parser.add_argument(
         "-o", "--outdir",
@@ -565,18 +659,11 @@ Examples:
         if args.dir:
             search_dirs = [d.expanduser().resolve() for d in args.dir]
         else:
-            home = Path.home()
-            search_dirs = [
-                Path.cwd(),
-                home / "Downloads",
-                home / "Desktop",
-                Path(__file__).resolve().parent.parent,          # project root
-                Path(__file__).resolve().parent,                 # py/
-            ]
+            search_dirs = [Path.cwd()]
         input_path = find_latest_positions_file(search_dirs)
         if input_path is None:
             print(
-                "ERROR: No All-Accounts-Positions-YYYY-MM-DD-HHMMSS.csv found.\n"
+                "ERROR: No matching All-Accounts-Positions-*.csv found.\n"
                 "  Searched: " + ", ".join(str(d) for d in search_dirs) + "\n"
                 "  Either drop a file matching that name into one of those folders,\n"
                 "  or pass an explicit path with -i / --input.",
@@ -621,9 +708,11 @@ Examples:
     stamp = valuation.strftime("%Y%m%d")
     xlsx_path = args.outdir / f"bond_calc_{stamp}.xlsx"
     png_path = args.outdir / f"bond_cashflows_{stamp}.png"
+    png_year_path = args.outdir / f"bond_cashflows_by_year_{stamp}.png"
 
     write_excel(summary, cf_table, bonds, xlsx_path)
     plot_cashflows(cf_table, bonds, png_path)
+    plot_cashflows_by_year(cf_table, png_year_path)
 
     print("\nDone.")
 
