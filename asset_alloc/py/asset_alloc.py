@@ -518,18 +518,14 @@ if __name__ == "__main__":
         print("No holdings with BondPct > 0 found.")
     else:
         bond_check = bond_check.sort_values("Bond Exposure", ascending=False)
-        print(
-            bond_check[
-                ["Symbol", "Description", "Category", "Value", "BondPct", "Bond Exposure"]
-            ].to_string(
-                index=False,
-                formatters={
-                    "Value": "${:,.2f}".format,
-                    "BondPct": "{:.1f}%".format,
-                    "Bond Exposure": "${:,.2f}".format,
-                },
-            )
-        )
+        bond_display = bond_check[
+            ["Symbol", "Description", "Category", "Value", "BondPct", "Bond Exposure"]
+        ].copy()
+        bond_display["Value"] = bond_display["Value"].map("${:,.2f}".format)
+        bond_display["BondPct"] = bond_display["BondPct"].map("{:.1f}%".format)
+        bond_display["Bond Exposure"] = bond_display["Bond Exposure"].map("${:,.2f}".format)
+
+        print(bond_display.to_csv(sep="|", index=False, lineterminator="\n"), end="")
         print("-" * 70)
         print(f"Total Bond Exposure Check: ${bond_check['Bond Exposure'].sum():,.2f}")
 
