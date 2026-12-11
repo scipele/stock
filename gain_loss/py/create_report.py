@@ -920,9 +920,9 @@ def build_svg_chart(labels, daily, cumulative):
             f'<circle cx="{x:.2f}" cy="{y:.2f}" r="2.3" fill="#1d4ed8"><title>{esc(label)} Cumulative {v:,.2f}</title></circle>'
         )
 
-    for val in tick_values(min_daily, max_daily, 1000):
+    for val in tick_values(min_daily, max_daily, 100):
         y = y_daily(val)
-        is_major = (val % 5000) == 0
+        is_major = (val % 1000) == 0
         svg.append(
             f'<line x1="{left - 5 if is_major else left - 3}" y1="{y:.2f}" x2="{left}" y2="{y:.2f}" stroke="#6b7280" stroke-width="{1.4 if is_major else 1}"/>'
         )
