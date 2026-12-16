@@ -27,11 +27,11 @@ v01_typ_siz_moat_div_addn
 | `v01_ratio_smlS_anyM_anyDv               ` | 'ratio' | 'smlS' | `anyM` | `anyDv` | small-cap w/ good ratios |
 | `v03_ratio_lrgS_anyM_anyDv               ` | 'ratio' | `lrgS` | `anyM` | `anyDv` | large-cap w/ good ratios |
 | `v04_divid_anyS_anyM_lowDv_roe           ` | 'divid' | `anyS` | `anyM` | `lowDv` | low div compounder for taxible account, high ROE/ROIC |
-| `v05_score_anyS_widM_anyDv_high_prof_solv` | 'score' | `anyS` | `widM` | `anyDv` | High profitability & solvency |
-| `v06_score_anyS_widM_lowDv_roe           ` | 'score' | `anyS` | `widM` | `lowDv` | High ROE |
-| `v07_proft_anyS_narM_anyDv_solv          ` | 'proft' | `anyS` | `narM` | `anyDv` | High profitability & solvency |
-| `v08_defen_anyS_widM_anyDv               ` | 'defen' | `anyS` | `widM` | `anyDv` | Defensive sector / low-beta stocks |
-| `v09_divid_anyS_anyM_higDv_roe           ` | 'divid' | `anyS` | `anyM` | `higDv` | High div compounder for taxible account |
+| `v05_score_anyS_widM_anyDv_high_prof_solv` | 'score' | `anyS` | `widM` | `anyDv` | high profitability & solvency |
+| `v06_score_anyS_widM_lowDv_roe           ` | 'score' | `anyS` | `widM` | `lowDv` | high ROE |
+| `v07_proft_anyS_narM_anyDv_solv          ` | 'proft' | `anyS` | `narM` | `anyDv` | high profitability & solvency |
+| `v08_defen_anyS_widM_anyDv               ` | 'defen' | `anyS` | `widM` | `anyDv` | defensive sector / low-beta stocks |
+| `v09_divid_anyS_anyM_higDv_roe           ` | 'divid' | `anyS` | `anyM` | `higDv` | high div compounder for taxible account |
 
 ref sizes:
 `smlS` ($300M–$2B) 
@@ -53,9 +53,9 @@ ref sizes:
 - [x] pe_forward (1 year)
 
 ### solvency_related:
-- [ ] solv_score
-- [ ] debt_to_equity
-- [ ] current_ratio
+- [x] solv_score
+- [x] debt_to_equity
+- [x] current_ratio
 
 ### profitability:
 - [ ] prof_score
