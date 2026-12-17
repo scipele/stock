@@ -1,6 +1,15 @@
+//|--------------|-------------------------------------------------------------|
+//| Filename     | prs_intrin.cpp                                              |
+//| EntryPoint   | main                                                        |
+//| Purpose      | parse stock intrinsic value data                            |
+//| Inputs       | input files for ticker order and raw data                   |
+//| Outputs      | parsed stock intrinsic value data in CSV format             |
+//| Dependencies | std C++ libs                                                |
+//| By Name,Date | T.Sciple, 2/16/2026                                         |
 
 // compile in linux:
-// g++ prs_intrin.cpp -o prs_intrin -std=c++11
+// g++ prs_intrin.cpp -o ../bin/prs_intrin -std=c++11
+// run the program after compilation:  ./../bin/prs_intrin
 
 #include <iostream>
 #include <fstream>
@@ -11,14 +20,163 @@
 #include <iomanip>
 #include <cstdlib>
 
+// setup a structure to hold stock data
 struct StockData {
     std::string ticker;
     double intrinsic_value = 0.0;
-    std::string updated_date;
-    double undervaluation = 0.0;
     double price = 0.0;
     bool found = false;
 };
+
+
+// const file paths for input and output
+const std::string INPUT_ORDER_FILE = "/home/dev/stock/prs_intrin/input/ticker_order.csv";
+const std::string RAW_DATA_FILE = "/home/dev/stock/prs_intrin/input/raw_data.csv";
+const std::string OUTPUT_FILE = "/home/dev/stock/prs_intrin/output/stock_intrinsic.csv";
+
+
+//function prototypes:
+std::string trim(const std::string& s);
+bool parse_value(const std::string& s, double& result);
+int parse_matching_ticker_data(std::ifstream& raw_data, std::vector<StockData>& sd);
+int write_csv_and_screen(const std::vector<StockData>& sd, const std::string& output_path);
+int read_tickers_in_order(const std::string& input_path, std::vector<StockData>& sd);
+
+int main() {
+
+    std::ifstream raw_data(RAW_DATA_FILE);
+
+    if (!raw_data.is_open()) {
+        std::cerr << "Error opening raw data file: " << RAW_DATA_FILE << std::endl;
+        return 1;
+    }
+
+    // instantiate vector for stock data
+    std::vector<StockData> sd;
+
+    // read tickers in order
+    if (read_tickers_in_order(INPUT_ORDER_FILE, sd) != 0)
+        return 1;
+
+    // Parse raw data
+    if (parse_matching_ticker_data(raw_data, sd) != 0)
+        return 1;
+
+    // Write clean CSV
+    if (write_csv_and_screen(sd, OUTPUT_FILE) != 0)
+        return 1;
+
+    return 0;
+}
+
+
+int read_tickers_in_order(const std::string& input_path, std::vector<StockData>& sd) {
+    std::ifstream ticker_order(input_path);
+    if (!ticker_order.is_open()) {
+        std::cerr << "Error opening ticker order file." << std::endl;
+        return 1;
+    }
+
+    std::string line;
+    while (std::getline(ticker_order, line)) {
+        line = trim(line);
+        if (line.empty()) continue;
+
+        StockData s;
+        s.ticker = line;
+        sd.push_back(s);
+    }
+
+    return 0;
+}
+
+
+int parse_matching_ticker_data(std::ifstream& raw_data, std::vector<StockData>& sd) {
+    std::string line;
+
+    while (std::getline(raw_data, line)) {
+        const std::string header_suffix = " Intrinsic Value";
+        size_t header_pos = line.find(header_suffix);
+        if (header_pos == std::string::npos) continue;
+
+        std::string ticker = trim(line.substr(0, header_pos));
+
+        std::string intrinsic_line;
+        if (!std::getline(raw_data, intrinsic_line)) break;
+
+        double intrinsic_value = 0.0;
+        if (!parse_value(intrinsic_line, intrinsic_value)) continue;
+
+        std::string detail_line;
+        bool has_price = false;
+        double price = 0.0;
+        while (std::getline(raw_data, detail_line)) {
+            if (trim(detail_line) == "Price") {
+                std::string price_line;
+                if (!std::getline(raw_data, price_line)) break;
+                has_price = parse_value(price_line, price);
+                break;
+            }
+        }
+
+        if (!has_price) continue;
+
+        for (auto& s : sd) {
+            if (s.ticker == ticker) {
+                s.intrinsic_value = intrinsic_value;
+                s.price = price;
+                s.found = true;
+                break;
+            }
+        }
+    }
+
+    return 0;
+}
+
+
+int write_csv_and_screen(const std::vector<StockData>& sd, const std::string& output_path) {
+    std::ofstream output(output_path);
+    if (!output.is_open()) {
+        std::cerr << "Error opening output file." << std::endl;
+        return 1;
+    }
+    output << "Indx,Ticker,Intrinsic_Value,Price,Found\n";
+    std::cout << "Indx,Ticker,Intrinsic_Value,Price,Found\n";
+
+    output << std::fixed << std::setprecision(2);
+    std::cout << std::fixed << std::setprecision(2);
+
+    int indx=0;
+    int data_found_count = 0;
+    for (const auto& s : sd) {
+        ++indx;
+        // send to csv file
+        output  << indx << ","
+                << s.ticker << ","
+                << s.intrinsic_value << ","
+                << s.price << ","
+                << std::boolalpha << s.found << "\n";
+
+        // also print to screen
+        std::cout << indx << ","
+                  << s.ticker << ","
+                  << s.intrinsic_value << ","
+                  << s.price << ","
+                  << std::boolalpha << s.found << "\n";
+        if (s.found) ++data_found_count;
+    }
+
+    std::cout << "\nData found for " << data_found_count
+              << " out of " << sd.size() << " tickers." << "\n\n";
+
+    std::cout << "Output File Saved to: " << output_path << "\n" << std::endl;
+
+    output.close();
+    return 0;
+}
+
+
 
 // Helper: trim leading/trailing whitespace
 std::string trim(const std::string& s) {
@@ -45,118 +203,4 @@ bool parse_value(const std::string& s, double& result) {
     catch (...) {
         return false;
     }
-}
-
-int main() {
-
-    std::ifstream raw_data("/home/dev/stock/prs_intrin/input/raw_data.csv");
-    std::ifstream ticker_order("/home/dev/stock/prs_intrin/input/ticker_order.csv");
-
-    if (!raw_data.is_open() || !ticker_order.is_open()) {
-        std::cerr << "Error opening input files." << std::endl;
-        return 1;
-    }
-
-    // Read ticker order
-    std::vector<StockData> sd;
-    std::string line;
-
-    while (std::getline(ticker_order, line)) {
-        line = trim(line);
-        if (line.empty()) continue;
-
-        StockData s;
-        s.ticker = line;
-        sd.push_back(s);
-    }
-
-    // Parse raw data
-    while (std::getline(raw_data, line)) {
-
-        line = trim(line);
-
-        // Find ticker heading
-        size_t pos = line.find(" Intrinsic Value");
-
-        if (pos == std::string::npos) continue;
-
-        std::string ticker = trim(line.substr(0, pos));
-
-        // Find matching ticker
-        auto it = std::find_if(sd.begin(), sd.end(),
-            [&](const StockData& s) {
-                return s.ticker == ticker;
-            });
-
-        if (it == sd.end()) continue;
-        if (ticker == "FLO")
-            std::cout << "Found FLO" << std::endl;
-
-
-        // Read intrinsic value
-        if (!std::getline(raw_data, line)) break;
-        if (!parse_value(line, it->intrinsic_value)) continue;
-        
-        // Read updated date
-        if (!std::getline(raw_data, line)) break;
-        line = trim(line);
-
-        if (line.find("Updated ") == 0)
-            it->updated_date = line.substr(8);
-
-        // Skip valuation description
-        if (!std::getline(raw_data, line)) break;
-
-        // Skip "Intrinsic Value"
-        if (!std::getline(raw_data, line)) break;
-
-        // Skip "Price"
-        if (!std::getline(raw_data, line)) break;
-
-        // Read price
-        if (!std::getline(raw_data, line)) break;
-        if (!parse_value(line, it->price)) continue;
-
-        // Calculate undervaluation
-        if (it->intrinsic_value > 0.0) {
-            it->undervaluation =
-                ((it->intrinsic_value - it->price) /
-                  it->intrinsic_value) * 100.0;
-        }
-
-        it->found = true;
-    }
-
-    // Write clean CSV
-    std::ofstream output(
-        "/home/dev/stock/prs_intrin/output/stock_intrinsic.csv"
-    );
-
-    if (!output.is_open()) {
-        std::cerr << "Error opening output file." << std::endl;
-        return 1;
-    }
-
-    output << "Ticker,Intrinsic_Value,Price\n";
-
-    output << std::fixed << std::setprecision(2);
-
-    for (const auto& s : sd) {
-
-        if (!s.found) continue;
-
-        output << s.ticker << ","
-               << s.intrinsic_value << ","
-               << s.price << "\n";
-    }
-
-    output.close();
-
-    std::cout << "Processed " << sd.size()
-              << " tickers." << std::endl;
-
-    std::cout << "Output: output/stock_intrinsic.csv"
-              << std::endl;
-
-    return 0;
 }
