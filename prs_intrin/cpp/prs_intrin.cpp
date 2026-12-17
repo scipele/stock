@@ -38,18 +38,12 @@ const std::string OUTPUT_FILE = "/home/dev/stock/prs_intrin/output/stock_intrins
 //function prototypes:
 std::string trim(const std::string& s);
 bool parse_value(const std::string& s, double& result);
-int parse_matching_ticker_data(std::ifstream& raw_data, std::vector<StockData>& sd);
-int write_csv_and_screen(const std::vector<StockData>& sd, const std::string& output_path);
+int parse_matching_ticker_data(const std::string& raw_input_path, std::vector<StockData>& sd);
+int write_csv_and_screen(const std::string& output_path, const std::vector<StockData>& sd);
 int read_tickers_in_order(const std::string& input_path, std::vector<StockData>& sd);
 
+
 int main() {
-
-    std::ifstream raw_data(RAW_DATA_FILE);
-
-    if (!raw_data.is_open()) {
-        std::cerr << "Error opening raw data file: " << RAW_DATA_FILE << std::endl;
-        return 1;
-    }
 
     // instantiate vector for stock data
     std::vector<StockData> sd;
@@ -59,11 +53,11 @@ int main() {
         return 1;
 
     // Parse raw data
-    if (parse_matching_ticker_data(raw_data, sd) != 0)
+    if (parse_matching_ticker_data(RAW_DATA_FILE, sd) != 0)
         return 1;
 
     // Write clean CSV
-    if (write_csv_and_screen(sd, OUTPUT_FILE) != 0)
+    if (write_csv_and_screen(OUTPUT_FILE, sd) != 0)
         return 1;
 
     return 0;
@@ -91,7 +85,14 @@ int read_tickers_in_order(const std::string& input_path, std::vector<StockData>&
 }
 
 
-int parse_matching_ticker_data(std::ifstream& raw_data, std::vector<StockData>& sd) {
+int parse_matching_ticker_data(const std::string& raw_input_path, std::vector<StockData>& sd) {
+
+    std::ifstream raw_data(raw_input_path);
+    if (!raw_data.is_open()) {
+        std::cerr << "Error opening raw data file." << std::endl;
+        return 1;
+    }
+
     std::string line;
 
     while (std::getline(raw_data, line)) {
@@ -135,7 +136,8 @@ int parse_matching_ticker_data(std::ifstream& raw_data, std::vector<StockData>& 
 }
 
 
-int write_csv_and_screen(const std::vector<StockData>& sd, const std::string& output_path) {
+int write_csv_and_screen(const std::string& output_path, const std::vector<StockData>& sd) {
+    
     std::ofstream output(output_path);
     if (!output.is_open()) {
         std::cerr << "Error opening output file." << std::endl;
