@@ -2,7 +2,8 @@
 
 # TODO
 + [x] Get filenames consistent
-+ [ ] Get field consistent in screeners
++ [x] Get field consistent in screeners
++ [ ] Start Parsing Data
 
 
 Step 1: Cleanup input files into single csv
