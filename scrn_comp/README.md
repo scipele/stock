@@ -8,7 +8,7 @@
 Step 1: Cleanup input files into single csv
 - files in input path: /home/dev/stock/scrn_comp/input
 
-## filenames:
+## 1. filenames:
 
 ```text
 v01_typ_siz_moat_div_addn
@@ -23,8 +23,8 @@ v01_typ_siz_moat_div_addn
 
 | Filename | Type | Size | Moat | Div | Additional Criteria |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| `v02_ratio_medS_anyM_anyDv               ` | 'ratio' | `medS` | `anyM` | `anyDv` | mid-cap w/ good ratios |
-| `v01_ratio_smlS_anyM_anyDv               ` | 'ratio' | 'smlS' | `anyM` | `anyDv` | small-cap w/ good ratios |
+| `v01_ratio_smlS_anyM_anyDv               ` | 'ratio' | `medS` | `anyM` | `anyDv` | mid-cap w/ good ratios |
+| `v02_ratio_medS_anyM_anyDv               ` | 'ratio' | 'smlS' | `anyM` | `anyDv` | small-cap w/ good ratios |
 | `v03_ratio_lrgS_anyM_anyDv               ` | 'ratio' | `lrgS` | `anyM` | `anyDv` | large-cap w/ good ratios |
 | `v04_divid_anyS_anyM_lowDv_roe           ` | 'divid' | `anyS` | `anyM` | `lowDv` | low div compounder for taxible account, high ROE/ROIC |
 | `v05_score_anyS_widM_anyDv_high_prof_solv` | 'score' | `anyS` | `widM` | `anyDv` | high profitability & solvency |
@@ -38,32 +38,29 @@ ref sizes:
 `medS` ($2B–$10B)
 `lrgS` (> $10B)
 
-## field names:
+## 2. field names:
 
-### company_info:
-- [x] company_name  (default)
-- [x] ticker        (default)
-- [x] market_cap
-
-### current_value:
-- [x] last_price
-- [x] price_return
-- [x] intrinsic_value (included mispricing)
-- [x] pe_ratio (current)
-- [x] pe_forward (1 year)
-
-### solvency_related:
-- [x] solv_score
-- [x] debt_to_equity
-- [x] current_ratio
-
-### profitability:
-- [ ] prof_score
-- [ ] roe
-- [ ] roic
-- [ ] net_margin
-- [ ] net_margin_3yr
-
-## misc:
-- [ ] ecom_moat
-- [ ] div_yield
+| checklist | screener_name | var_name |
+ :--- | :--- | :---: |
+| `x x x x x x X X _ `| `Company` | `company` |
+| `x x x x x x X X _ `| `Ticker` | `ticker` |
+| `x x x x x x X X _ `| `Market Cap` | `market_cap` |
+| `x x x x x x X X _ `| `Last Price` | `last_price` |
+| `x x x x x x X X _ `| `Price Change` | `price_change` |
+| `x x x x x x X X _ `| `Mispricing` | `mispricing` |
+| `x x x x x x X X _ `| `P/E` | `p_e_current` |
+| `x x x x x x X X _ `| `P/E 1-Y Forward` | `p_e_forward` |
+| `x x x x x x X X _ `| `Solvency Score` | `solvency_score` |
+| `x x x x x x X X _ `| `Debt to Equity` | `debt_to_equity` |
+| `x x x x x x X X _ `| `Current Ratio` | `current_ratio` |
+| `x x x x x x X X _ `| `Profitability Score` | `profitability_score` |
+| `x x x x x x X X _ `| `ROE` | `roe` |
+| `x x x x x x X X _ `| `ROIC` | `roic` |
+| `x x x x x x X X _ `| `Net Margin` | `net_margin_current` |
+| `x x x x x x X X _ `| `Net Margin 3Y Average` | `net_margin_3yr_avg` |
+| `x x x x x x X X _ `| `FCF Margin` | `fcf_margin` |
+| `x x x x x x X X _ `| `EPS (Diluted) 1-Y Est. CAGR` | `eps_diluted_1yr` |
+| `x x x x x x X X _ `| `EPS (Diluted) 3-Y CAGR` | `eps_diluted_3yr` |
+| `x x x x x x X X _ `| `Share Buyback Yield` | `share_buyback_yield` |
+| `x x x x x x X X _ `| `Dividend Yield` | `dividend_yield` |
+| `x x x x x x X X _ `| `Economic Moat` | `economic_moat` |
