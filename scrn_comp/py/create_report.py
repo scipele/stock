@@ -132,7 +132,7 @@ def generate_company_report(row):
         ],
         "Growth": [
             ("EPS 1y %", "Scr EPS Gr"),
-            ("EPS 3y %", "Scr EPS Gr"),
+            ("EPS 3y %", "See Above"),
         ],
         "Shareholder Returns": [
             ("Buyback %", "Scr Buyback"),
@@ -143,12 +143,14 @@ def generate_company_report(row):
         ],
     }
 
-    # Build company information tables with related scores on the right.
-    report = ""
+    # Build company information tables in two fixed columns.
+    left_report = ""
+    right_report = ""
+    left_sections = {"Company Overview", "Valuation", "Financial Strength"}
 
     for section, fields in sections.items():
-        report += f"<h2>{section}</h2>"
-        report += '''
+        section_report = f"<h2>{section}</h2>"
+        section_report += """
             <table class="detail-table">
                 <thead>
                     <tr>
@@ -158,7 +160,7 @@ def generate_company_report(row):
                     </tr>
                 </thead>
                 <tbody>
-        '''
+        """
 
         for column, score_column in fields:
             if column not in row.index:
@@ -166,12 +168,13 @@ def generate_company_report(row):
 
             value = format_value(row[column])
             score = (
-                score_badge(row[score_column])
+                "See Above" if score_column == "See Above"
+                else score_badge(row[score_column])
                 if score_column and score_column in row.index
                 else ""
             )
 
-            report += f"""
+            section_report += f"""
                 <tr>
                     <td>{html.escape(column)}</td>
                     <td>{value}</td>
@@ -179,24 +182,26 @@ def generate_company_report(row):
                 </tr>
             """
 
-        report += "</tbody></table>"
+        section_report += "</tbody></table>"
 
-    # Overall scoring algorithms.
-    report += "<h2>Overall Scores</h2>"
-    report += '<table class="detail-table">'
+        if section in left_sections:
+            left_report += section_report
+        else:
+            right_report += section_report
 
+    # Overall scoring algorithms, displayed in the upper-right header.
+    overall_scores = ""
     for column in ["Score LowDiv", "Score HighDiv"]:
         if column not in row.index:
             continue
 
-        report += f"""
-            <tr>
-                <td>{html.escape(column)}</td>
-                <td>{score_badge(row[column])}</td>
-            </tr>
+        overall_scores += f"""
+            <div class="overall-score">
+                <span>{html.escape(column)}</span>
+                <span class="score-arrow">-&gt;</span>
+                {score_badge(row[column])}
+            </div>
         """
-
-    report += "</table>"
 
     # Build individual company HTML page.
     detail_page = f"""<!DOCTYPE html>
@@ -213,7 +218,61 @@ body {{
     background: #0f1419;
     color: #e7e9ea;
 }}
-h1 {{ margin-bottom: 5px; }}
+.page-header {{
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 36px;
+    padding-bottom: 16px;
+    margin-bottom: 18px;
+    border-bottom: 2px solid #1d9bf0;
+}}
+.header-title {{
+    grid-column: 1;
+}}
+.header-title h1 {{ margin: 0 0 5px 0; }}
+.overall-scores {{
+    grid-column: 2;
+    justify-self: start;
+    width: min(100%, 700px);
+    padding-left: 25px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 10px;
+    text-align: left;
+}}
+.overall-score {{
+    display: grid;
+    grid-template-columns: 42% 38% 20%;
+    align-items: center;
+    white-space: nowrap;
+    color: #aab6c2;
+    font-size: 16px;
+    font-weight: 600;
+}}
+.overall-score > span:first-child {{
+    grid-column: 1;
+}}
+.overall-score .score-arrow {{
+    grid-column: 2;
+    text-align: left;
+    color: #8b98a5;
+}}
+.overall-score .score-badge {{
+    grid-column: 3;
+    justify-self: end;
+}}
+.overall-score .score-arrow {{
+    text-align: center;
+    color: #8b98a5;
+}}
+.overall-score .score-badge {{
+    min-width: 62px;
+    padding: 7px 12px;
+    font-size: 19px;
+}}
 h2 {{
     margin-top: 28px;
     padding-bottom: 8px;
@@ -222,17 +281,39 @@ h2 {{
     break-after: avoid;
 }}
 .report-columns {{
-    column-count: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     column-gap: 36px;
-    column-rule: 1px solid #2f3b4a;
 }}
-.report-columns h2,
-.report-columns table {{
-    break-inside: avoid;
+.report-column {{ min-width: 0; }}
+.report-column + .report-column {{
+    border-left: 1px solid #2f3b4a;
+    padding-left: 24px;
 }}
+.report-column h2:first-child {{ margin-top: 0; }}
 @media (max-width: 850px) {{
+    .page-header {{
+        grid-template-columns: 1fr;
+        gap: 14px;
+    }}
+    .header-title,
+    .overall-scores {{
+        grid-column: 1;
+        justify-self: start;
+    }}
+    .overall-scores {{
+        padding-left: 0;
+        width: min(100%, 700px);
+    }}
     .report-columns {{
-        column-count: 1;
+        grid-template-columns: 1fr;
+        row-gap: 24px;
+    }}
+    .report-column + .report-column {{
+        border-left: 0;
+        border-top: 1px solid #2f3b4a;
+        padding-left: 0;
+        padding-top: 12px;
     }}
 }}
 .subtitle {{
@@ -287,10 +368,22 @@ h2 {{
 </head>
 <body>
 <a class="back-link" href="../screener_results.html">&larr; Back to Screener</a>
-<h1>{html.escape(company)}</h1>
-<div class="subtitle">Ticker: {html.escape(ticker)}</div>
+<div class="page-header">
+    <div class="header-title">
+        <h1>{html.escape(company)}</h1>
+        <div class="subtitle">Ticker: {html.escape(ticker)}</div>
+    </div>
+    <div class="overall-scores">
+        {overall_scores}
+    </div>
+</div>
 <div class="report-columns">
-{report}
+    <div class="report-column">
+        {left_report}
+    </div>
+    <div class="report-column">
+        {right_report}
+    </div>
 </div>
 </body>
 </html>

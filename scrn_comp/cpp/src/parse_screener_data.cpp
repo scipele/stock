@@ -659,13 +659,16 @@ double score_logarithmic(double value, double maximum) {
     return (std::log1p(value) / std::log1p(maximum)) * 100.0;
 }
 
+
 double score_debt_to_equity(double value) {
     return score_linear_inverse(value, 0.5, 1.5);
 }
 
+
 double score_solvency(double value) {
     return score_linear(value, 0.0, 100.0);
 }
+
 
 double score_current_ratio(double value) {
     if (std::isnan(value))
@@ -684,33 +687,74 @@ double score_current_ratio(double value) {
     return ((value - 0.5) / (1.5 - 0.5)) * 90.0;
 }
 
+
 double score_profitability(double value) {
     return score_linear(value, 0.0, 100.0);
 }
+
 
 double score_roe(double value) {
     return score_linear(value, 0.0, 25.0);
 }
 
+
 double score_roic(double value) {
     return score_linear(value, 0.0, 20.0);
 }
+
 
 double score_net_margin(double value) {
     return score_linear(value, 0.0, 30.0);
 }
 
+
 double score_fcf_margin(double value) {
     return score_linear(value, -20.0, 25.0);
 }
+
 
 double score_mispricing(double value) {
     return score_linear_inverse(value, -40.0, 10.0);
 }
 
-double score_eps_growth(double value) {
-    return score_linear(value, 0.0, 30.0);
+
+double score_eps_growth(double eps_1yr, double eps_3yr) {
+    // 1. Score each metric independently on your 0% to 30% scale
+    double score_1yr = score_linear(eps_1yr, 0.0, 30.0);
+    double score_3yr = score_linear(eps_3yr, 0.0, 30.0);
+
+    bool valid_1yr = !std::isnan(score_1yr);
+    bool valid_3yr = !std::isnan(score_3yr);
+
+    // If both are missing, return NaN
+    if (!valid_1yr && !valid_3yr) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+
+    // Fallback if only one metric is valid (no acceleration comparison possible)
+    if (!valid_1yr) return score_3yr;
+    if (!valid_3yr) return score_1yr;
+
+    // 2. Base weighted blend: 60% 3-year consistency, 40% 1-year trajectory
+    constexpr double weight_1yr = 0.40;
+    constexpr double weight_3yr = 0.60;
+    double base_score = (score_1yr * weight_1yr) + (score_3yr * weight_3yr);
+
+    // 3. Acceleration bonus: reward when 1-year growth outpaces 3-year growth
+    // Adds 0.5 points per 1% of acceleration, capped at +10.0 points
+    double bonus = 0.0;
+    if (eps_1yr > eps_3yr && eps_1yr > 0.0) {
+        constexpr double bonus_per_pct = 0.5;
+        constexpr double max_bonus = 10.0;
+        double acceleration_pct = eps_1yr - eps_3yr;
+        bonus = std::min(acceleration_pct * bonus_per_pct, max_bonus);
+    }
+
+    // Clamp final score to a maximum of 100.0
+    return std::min(base_score + bonus, 100.0);
 }
+
+
 
 double score_dividend_yield(double value) {
     return score_logarithmic(value, 6.0);
@@ -736,7 +780,7 @@ ScreenerScore calculate_component_scores(const ScreenerData& data) {
     score.scr_net_margin = score_net_margin(data.net_margin_current);
     score.scr_fcf_margin = score_fcf_margin(data.fcf_margin);
     score.scr_mispricing = score_mispricing(data.mispricing);
-    score.scr_eps_growth = score_eps_growth(data.eps_diluted_3yr);
+    score.scr_eps_growth = score_eps_growth(data.eps_diluted_1yr, data.eps_diluted_3yr);
     score.scr_dividend_yield = score_dividend_yield(data.dividend_yield);
     score.scr_buyback_yield = score_buyback_yield(data.share_buyback_yield);
 
