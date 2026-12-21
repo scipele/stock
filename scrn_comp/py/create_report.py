@@ -54,194 +54,475 @@ display_names = {
 
 df = df.rename(columns=display_names)
 
+# ---------------------------------------------------------
+# Individual company report generation
+# ---------------------------------------------------------
+
+import html
+import re
+
+DETAIL_DIR = OUT_PATH.parent / "company_pages"
+DETAIL_DIR.mkdir(parents=True, exist_ok=True)
+
+def score_color(score):
+    """Convert a 0-100 score into a red-to-green color."""
+    try:
+        score = max(0, min(100, float(score)))
+    except (ValueError, TypeError):
+        return "#555555"
+
+    hue = score * 1.2
+    return f"hsl({hue:.0f}, 75%, 40%)"
+
+
+def format_value(value):
+    if pd.isna(value):
+        return ""
+
+    return html.escape(str(value))
+
+
+def score_badge(value):
+    if pd.isna(value):
+        return ""
+
+    try:
+        score = float(value)
+    except (ValueError, TypeError):
+        return ""
+
+    color = score_color(score)
+
+    return (
+        f'<span class="score-badge" '
+        f'style="background:{color}">'
+        f'{score:.1f}</span>'
+    )
+
+def generate_company_report(row):
+    ticker = str(row["Ticker"]).strip()
+    company = str(row["Company"]).strip()
+    safe_ticker = re.sub(r"[^A-Za-z0-9_-]", "_", ticker)
+
+    # Organize company information and its related score together.
+    sections = {
+        "Company Overview": [
+            ("Market Cap", None),
+            ("Price", None),
+            ("Ccy", None),
+            ("Chg %", None),
+        ],
+        "Valuation": [
+            ("Misprice %", "Scr Misprice"),
+            ("PE", None),
+            ("Fwd PE", None),
+        ],
+        "Financial Strength": [
+            ("D/E", "Scr D/E"),
+            ("Curr Ratio", "Scr Curr"),
+            ("Solvency", "Scr Solvency"),
+        ],
+        "Profitability": [
+            ("Profit Score", "Scr Profit"),
+            ("ROE %", "Scr ROE"),
+            ("ROIC %", "Scr ROIC"),
+            ("Net Mgn %", "Scr NetMgn"),
+            ("Net Mgn 3y %", None),
+            ("FCF Mgn %", "Scr FCF"),
+        ],
+        "Growth": [
+            ("EPS 1y %", "Scr EPS Gr"),
+            ("EPS 3y %", "Scr EPS Gr"),
+        ],
+        "Shareholder Returns": [
+            ("Buyback %", "Scr Buyback"),
+            ("Div Yield %", "Scr Div"),
+        ],
+        "Economic Moat": [
+            ("Moat", "Scr Moat"),
+        ],
+    }
+
+    # Build company information tables with related scores on the right.
+    report = ""
+
+    for section, fields in sections.items():
+        report += f"<h2>{section}</h2>"
+        report += '''
+            <table class="detail-table">
+                <thead>
+                    <tr>
+                        <th>Metric</th>
+                        <th>Value</th>
+                        <th class="score-column">Score</th>
+                    </tr>
+                </thead>
+                <tbody>
+        '''
+
+        for column, score_column in fields:
+            if column not in row.index:
+                continue
+
+            value = format_value(row[column])
+            score = (
+                score_badge(row[score_column])
+                if score_column and score_column in row.index
+                else ""
+            )
+
+            report += f"""
+                <tr>
+                    <td>{html.escape(column)}</td>
+                    <td>{value}</td>
+                    <td class="score-column">{score}</td>
+                </tr>
+            """
+
+        report += "</tbody></table>"
+
+    # Overall scoring algorithms.
+    report += "<h2>Overall Scores</h2>"
+    report += '<table class="detail-table">'
+
+    for column in ["Score LowDiv", "Score HighDiv"]:
+        if column not in row.index:
+            continue
+
+        report += f"""
+            <tr>
+                <td>{html.escape(column)}</td>
+                <td>{score_badge(row[column])}</td>
+            </tr>
+        """
+
+    report += "</table>"
+
+    # Build individual company HTML page.
+    detail_page = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(company)} ({html.escape(ticker)})</title>
+<style>
+body {{
+    margin: 0;
+    padding: 24px;
+    font-family: Arial, sans-serif;
+    background: #0f1419;
+    color: #e7e9ea;
+}}
+h1 {{ margin-bottom: 5px; }}
+h2 {{
+    margin-top: 28px;
+    padding-bottom: 8px;
+    border-bottom: 2px solid #1d9bf0;
+    font-size: 17px;
+    break-after: avoid;
+}}
+.report-columns {{
+    column-count: 2;
+    column-gap: 36px;
+    column-rule: 1px solid #2f3b4a;
+}}
+.report-columns h2,
+.report-columns table {{
+    break-inside: avoid;
+}}
+@media (max-width: 850px) {{
+    .report-columns {{
+        column-count: 1;
+    }}
+}}
+.subtitle {{
+    color: #8b98a5;
+    margin-bottom: 25px;
+}}
+.detail-table {{
+    width: 100%;
+    max-width: 700px;
+    border-collapse: collapse;
+    background: #1a2332;
+}}
+.detail-table th {{
+    padding: 9px 12px;
+    text-align: left;
+    color: #aab6c2;
+    background: #243447;
+    border-bottom: 1px solid #3b4b5e;
+}}
+.detail-table td {{
+    padding: 10px 12px;
+    border-bottom: 1px solid #2f3b4a;
+}}
+.detail-table td:first-child {{
+    width: 42%;
+    color: #aab6c2;
+}}
+.detail-table td:nth-child(2) {{
+    width: 38%;
+    font-weight: 600;
+}}
+.detail-table .score-column {{
+    width: 20%;
+    text-align: right;
+}}
+.detail-table td:last-child {{ font-weight: 600; }}
+.score-badge {{
+    display: inline-block;
+    min-width: 42px;
+    text-align: center;
+    padding: 5px 9px;
+    border-radius: 5px;
+    color: white;
+    font-weight: bold;
+}}
+.back-link {{
+    color: #1d9bf0;
+    text-decoration: none;
+}}
+.back-link:hover {{ text-decoration: underline; }}
+</style>
+</head>
+<body>
+<a class="back-link" href="../screener_results.html">&larr; Back to Screener</a>
+<h1>{html.escape(company)}</h1>
+<div class="subtitle">Ticker: {html.escape(ticker)}</div>
+<div class="report-columns">
+{report}
+</div>
+</body>
+</html>
+"""
+
+    # Save the individual company report.
+    (DETAIL_DIR / f"{safe_ticker.lower()}.html").write_text(
+        detail_page, encoding="utf-8"
+    )
+
+
+# Generate an individual report for every company BEFORE changing ticker
+# values into hyperlinks.
+for _, row in df.iterrows():
+    generate_company_report(row)
+
+print(f"Generated {len(df)} company reports in {DETAIL_DIR}")
+
+# Make ticker symbols clickable in the main screener table.
+df["Ticker"] = df["Ticker"].apply(
+    lambda ticker: (
+        f'<a class="ticker-link" href="company_pages/'
+        f'{re.sub(r"[^A-Za-z0-9_-]", "_", str(ticker).strip()).lower()}.html">'
+        f'{html.escape(str(ticker))}</a>'
+    )
+)
+
 html_table = df.to_html(
     index=False,
     classes="display compact nowrap",
     table_id="screener",
     border=0,
     na_rep="",
+    escape=False,
     float_format=lambda x: f"{x:.2f}" if pd.notnull(x) else "",
 )
 
 page = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stock Screener Results</title>
-<link rel="stylesheet" href="https://cdn.datatables.net/1.13.8/css/jquery.dataTables.min.css">
-<link rel="stylesheet" href="https://cdn.datatables.net/fixedheader/3.4.0/css/fixedHeader.dataTables.min.css">
-<link rel="stylesheet" href="https://cdn.datatables.net/buttons/2.4.2/css/buttons.dataTables.min.css">
-<style>
-  :root {{
-    --bg: #0f1419;
-    --surface: #1a2332;
-    --header: #243447;
-    --text: #e7e9ea;
-    --muted: #8b98a5;
-    --accent: #1d9bf0;
-    --border: #2f3b4a;
-    --row-hover: #1e2a3a;
-  }}
-  * {{ box-sizing: border-box; }}
-  body {{
-    margin: 0;
-    padding: 16px;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    background: var(--bg);
-    color: var(--text);
-    font-size: 13px;
-  }}
-  h1 {{
-    margin: 0 0 4px 0;
-    font-size: 1.4rem;
-    font-weight: 600;
-  }}
-  .subtitle {{
-    color: var(--muted);
-    margin-bottom: 16px;
-    font-size: 0.9rem;
-  }}
-  #screener_wrapper {{
-    background: var(--surface);
-    border-radius: 8px;
-    padding: 12px;
-    border: 1px solid var(--border);
-  }}
-  table.dataTable {{
-    width: 100% !important;
-    border-collapse: collapse;
-  }}
-  table.dataTable thead th {{
-    background: var(--header) !important;
-    color: var(--text) !important;
-    border-bottom: 2px solid var(--accent) !important;
-    padding: 8px 10px !important;
-    white-space: nowrap;
-    font-weight: 600;
-    font-size: 12px;
-  }}
-  table.dataTable tbody td {{
-    padding: 6px 10px !important;
-    border-bottom: 1px solid var(--border) !important;
-    white-space: nowrap;
-  }}
-  table.dataTable tbody tr:hover {{
-    background: var(--row-hover) !important;
-  }}
-  table.dataTable.stripe tbody tr.odd {{
-    background: #151c27;
-  }}
-  table.dataTable.stripe tbody tr.even {{
-    background: var(--surface);
-  }}
-  .dataTables_filter input {{
-    background: var(--bg) !important;
-    border: 1px solid var(--border) !important;
-    color: var(--text) !important;
-    border-radius: 4px;
-    padding: 6px 10px;
-  }}
-  .dataTables_length select {{
-    background: var(--bg) !important;
-    border: 1px solid var(--border) !important;
-    color: var(--text) !important;
-    border-radius: 4px;
-    padding: 4px;
-  }}
-  .dataTables_info, .dataTables_paginate {{
-    color: var(--muted) !important;
-  }}
-  .dataTables_paginate .paginate_button {{
-    color: var(--text) !important;
-  }}
-  .dataTables_paginate .paginate_button.current {{
-    background: var(--accent) !important;
-    border-color: var(--accent) !important;
-    color: #fff !important;
-  }}
-  .dt-buttons .dt-button {{
-    background: var(--header) !important;
-    border: 1px solid var(--border) !important;
-    color: var(--text) !important;
-    border-radius: 4px;
-    padding: 5px 10px;
-  }}
-  .dt-buttons .dt-button:hover {{
-    background: var(--accent) !important;
-  }}
-  thead tr.filters th {{
-    background: #1e2a3a !important;
-    padding: 4px !important;
-  }}
-  thead tr.filters input {{
-    width: 100%;
-    box-sizing: border-box;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    color: var(--text);
-    border-radius: 3px;
-    padding: 3px 5px;
-    font-size: 11px;
-  }}
-  td:nth-last-child(1), td:nth-last-child(2),
-  th:nth-last-child(1), th:nth-last-child(2) {{
-    font-weight: 600;
-    color: #7dd3fc;
-  }}
-</style>
-</head>
-<body>
-  <h1>Stock Screener Results</h1>
-  <div class="subtitle">{len(df)} companies · Click any column header to sort · Use the search box or per-column filters · Scroll horizontally for all columns</div>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Stock Screener Results</title>
+    <link rel="stylesheet" href="https://cdn.datatables.net/1.13.8/css/jquery.dataTables.min.css">
+    <link rel="stylesheet" href="https://cdn.datatables.net/fixedheader/3.4.0/css/fixedHeader.dataTables.min.css">
+    <link rel="stylesheet" href="https://cdn.datatables.net/buttons/2.4.2/css/buttons.dataTables.min.css">
+    <style>
+      :root {{
+        --bg: #0f1419;
+        --surface: #1a2332;
+        --header: #243447;
+        --text: #e7e9ea;
+        --muted: #8b98a5;
+        --accent: #1d9bf0;
+        --border: #2f3b4a;
+        --row-hover: #1e2a3a;
+      }}
+      * {{ box-sizing: border-box; }}
+      body {{
+        margin: 0;
+        padding: 16px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        font-size: 13px;
+      }}
+      h1 {{
+        margin: 0 0 4px 0;
+        font-size: 1.4rem;
+        font-weight: 600;
+      }}
+      .subtitle {{
+        color: var(--muted);
+        margin-bottom: 16px;
+        font-size: 0.9rem;
+      }}
+      #screener_wrapper {{
+        background: var(--surface);
+        border-radius: 8px;
+        padding: 12px;
+        border: 1px solid var(--border);
+      }}
+      table.dataTable {{
+        width: 100% !important;
+        border-collapse: collapse;
+      }}
+      table.dataTable thead th {{
+        background: var(--header) !important;
+        color: var(--text) !important;
+        border-bottom: 2px solid var(--accent) !important;
+        padding: 8px 10px !important;
+        white-space: nowrap;
+        font-weight: 600;
+        font-size: 12px;
+      }}
+      table.dataTable tbody td {{
+        padding: 6px 10px !important;
+        border-bottom: 1px solid var(--border) !important;
+        white-space: nowrap;
+      }}
+      table.dataTable tbody tr:hover {{
+        background: var(--row-hover) !important;
+      }}
+      table.dataTable.stripe tbody tr.odd {{
+        background: #151c27;
+      }}
+      table.dataTable.stripe tbody tr.even {{
+        background: var(--surface);
+      }}
+      .dataTables_filter input {{
+        background: var(--bg) !important;
+        border: 1px solid var(--border) !important;
+        color: var(--text) !important;
+        border-radius: 4px;
+        padding: 6px 10px;
+      }}
+      .dataTables_length select {{
+        background: var(--bg) !important;
+        border: 1px solid var(--border) !important;
+        color: var(--text) !important;
+        border-radius: 4px;
+        padding: 4px;
+      }}
+      .dataTables_info, .dataTables_paginate {{
+        color: var(--muted) !important;
+      }}
+      .dataTables_paginate .paginate_button {{
+        color: var(--text) !important;
+      }}
+      .dataTables_paginate .paginate_button.current {{
+        background: var(--accent) !important;
+        border-color: var(--accent) !important;
+        color: #fff !important;
+      }}
+      .dt-buttons .dt-button {{
+        background: var(--header) !important;
+        border: 1px solid var(--border) !important;
+        color: var(--text) !important;
+        border-radius: 4px;
+        padding: 5px 10px;
+      }}
+      .dt-buttons .dt-button:hover {{
+        background: var(--accent) !important;
+      }}
+      thead tr.filters th {{
+        background: #1e2a3a !important;
+        padding: 4px !important;
+      }}
+      thead tr.filters input {{
+        width: 100%;
+        box-sizing: border-box;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        color: var(--text);
+        border-radius: 3px;
+        padding: 3px 5px;
+        font-size: 11px;
+      }}
+      /* High-contrast ticker links on the dark table background */
+      a.ticker-link,
+      a.ticker-link:visited {{
+        color: #7dd3fc !important;
+        font-weight: 700;
+        text-decoration: underline;
+        text-decoration-color: #38bdf8;
+        text-underline-offset: 2px;
+      }}
+      a.ticker-link:hover,
+      a.ticker-link:focus {{
+        color: #ffffff !important;
+        background: #075985;
+        border-radius: 3px;
+        outline: 1px solid #38bdf8;
+      }}
+      td:nth-last-child(1), td:nth-last-child(2),
+      th:nth-last-child(1), th:nth-last-child(2) {{
+        font-weight: 600;
+        color: #7dd3fc;
+      }}
+    </style>
+    </head>
+    <body>
+      <h1>Stock Screener Results</h1>
+      <div class="subtitle">{len(df)} companies · Click any column header to sort · Use the search box or per-column filters · Scroll horizontally for all columns</div>
 
-  {html_table}
+      {html_table}
 
-<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-<script src="https://cdn.datatables.net/1.13.8/js/jquery.dataTables.min.js"></script>
-<script src="https://cdn.datatables.net/fixedheader/3.4.0/js/dataTables.fixedHeader.min.js"></script>
-<script src="https://cdn.datatables.net/buttons/2.4.2/js/dataTables.buttons.min.js"></script>
-<script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.html5.min.js"></script>
-<script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.print.min.js"></script>
-<script>
-$(document).ready(function() {{
-  // Add second header row for per-column filters
-  $('#screener thead tr').clone(true).addClass('filters').appendTo('#screener thead');
-  $('#screener thead tr.filters th').each(function() {{
-    $(this).html('<input type="text" placeholder="Filter..." />');
-  }});
-
-  var table = $('#screener').DataTable({{
-    orderCellsTop: true,
-    fixedHeader: true,
-    pageLength: 25,
-    lengthMenu: [[10, 25, 50, -1], [10, 25, 50, "All"]],
-    scrollX: true,
-    scrollY: '70vh',
-    scrollCollapse: true,
-    order: [[37, 'desc']],          // default sort by Score LowDiv (0-based index)
-    dom: 'Bfrtip',
-    buttons: ['copy', 'csv', 'excel', 'print'],
-    language: {{
-      search: "Global search:",
-      lengthMenu: "Show _MENU_ rows"
-    }},
-    initComplete: function() {{
-      var api = this.api();
-      api.columns().eq(0).each(function(colIdx) {{
-        $('input', $('.filters th')[colIdx]).on('keyup change clear', function() {{
-          if (api.column(colIdx).search() !== this.value) {{
-            api.column(colIdx).search(this.value).draw();
-          }}
-        }});
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn.datatables.net/1.13.8/js/jquery.dataTables.min.js"></script>
+    <script src="https://cdn.datatables.net/fixedheader/3.4.0/js/dataTables.fixedHeader.min.js"></script>
+    <script src="https://cdn.datatables.net/buttons/2.4.2/js/dataTables.buttons.min.js"></script>
+    <script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.html5.min.js"></script>
+    <script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.print.min.js"></script>
+    <script>
+    $(document).ready(function() {{
+      // Add second header row for per-column filters
+      $('#screener thead tr').clone(true).addClass('filters').appendTo('#screener thead');
+      $('#screener thead tr.filters th').each(function() {{
+        $(this).html('<input type="text" placeholder="Filter..." />');
       }});
-    }}
-  }});
-}});
-</script>
-</body>
-</html>
-"""
+
+      var table = $('#screener').DataTable({{
+        orderCellsTop: true,
+        fixedHeader: true,
+        pageLength: 50,
+        lengthMenu: [[10, 25, 50, -1], [10, 25, 50, "All"]],
+        scrollX: true,
+        scrollY: '70vh',
+        scrollCollapse: true,
+        order: [[37, 'desc']],          // default sort by Score LowDiv (0-based index)
+        dom: 'Bfrtip',
+        buttons: ['copy', 'csv', 'excel', 'print'],
+        language: {{
+          search: "Global search:",
+          lengthMenu: "Show _MENU_ rows"
+        }},
+        initComplete: function() {{
+          var api = this.api();
+          api.columns().eq(0).each(function(colIdx) {{
+            $('input', $('.filters th')[colIdx]).on('keyup change clear', function() {{
+              if (api.column(colIdx).search() !== this.value) {{
+                api.column(colIdx).search(this.value).draw();
+              }}
+            }});
+          }});
+        }}
+      }});
+    }});
+    </script>
+    </body>
+    </html>
+    """
 
 OUT_PATH.write_text(page, encoding="utf-8")
 print(f"Wrote {OUT_PATH}")

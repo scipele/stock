@@ -705,11 +705,11 @@ double score_fcf_margin(double value) {
 }
 
 double score_mispricing(double value) {
-    return score_linear(value, -30.0, 30.0);
+    return score_linear_inverse(value, -40.0, 10.0);
 }
 
 double score_eps_growth(double value) {
-    return score_linear(value, -30.0, 30.0);
+    return score_linear(value, 0.0, 30.0);
 }
 
 double score_dividend_yield(double value) {
