@@ -10,6 +10,8 @@
 #include <cctype>
 #include <limits>
 #include <cmath>
+#include <array>
+#include <stdexcept>
 #include <unordered_map>
 
 
@@ -64,6 +66,11 @@ struct ScreenerScore {
     double scoring_algoritm_high_div;
 };
 
+struct ScoringWeights {
+    std::vector<double> low_div;
+    std::vector<double> high_div;
+};
+
 
 // function prototypes
 int read_screener_names_found(
@@ -110,6 +117,8 @@ double score_dividend_yield(double value);
 double score_buyback_yield(double value);
 ScreenerScore calculate_component_scores(const ScreenerData& data);
 double calculate_weighted_score(const ScreenerScore& score, const std::vector<double>& weights);
+ScoringWeights load_scoring_weights(const std::string& filename);
+const ScoringWeights& get_scoring_weights();
 double scoring_algoritm_low_div(const ScreenerScore& score);
 double scoring_algoritm_high_div(const ScreenerScore& score);
 double score_economic_moat(const std::string& value);
@@ -124,6 +133,8 @@ int main() {
     std::vector<ScreenerScore> screener_scores;
 
     std::cout << "Reading screener names found in the input data:" << std::endl;
+    // Load and validate scoring weights once at startup.
+    get_scoring_weights();
 
     std::ifstream infile(INPUT_DATA);
     read_screener_names_found(infile, screener_names_found, screener_data);
@@ -233,7 +244,6 @@ bool field_names_match_pattern(const std::string& str, int line_number) {
     std::cerr << "Line " << line_number << " does not match the expected pattern: " << str << std::endl;
     return false;
 }
-
 
 
 bool parse_screener_data(
@@ -403,9 +413,9 @@ bool parse_screener_data(
         screener_data.push_back(data);
         
     }
-
     return false;  // End of file reached
 }
+
 
 double parse_mispricing(std::string str) {
     std::string lower = str;
@@ -496,6 +506,7 @@ std::string csv_escape(const std::string& value) {
     return result;
 }
 
+
 std::string csv_quote_always(const std::string& value) {
     std::string result = value;
     size_t pos = 0;
@@ -506,6 +517,115 @@ std::string csv_quote_always(const std::string& value) {
     }
 
     return "\"" + result + "\"";
+}
+
+
+ScoringWeights load_scoring_weights(const std::string& filename) {
+    constexpr size_t EXPECTED_COMPONENT_COUNT = 13;
+    const std::array<std::string, EXPECTED_COMPONENT_COUNT> expected_categories = {
+        "wt_debt_to_equity",
+        "wt_solvency",
+        "wt_current_ratio",
+        "wt_profitability",
+        "wt_roe",
+        "wt_roic",
+        "wt_net_margin",
+        "wt_fcf_margin",
+        "wt_mispricing",
+        "wt_eps_growth",
+        "wt_dividend_yield",
+        "wt_buyback_yield",
+        "wt_economic_moat"
+    };
+
+    std::ifstream infile(filename);
+    if (!infile.is_open()) {
+        throw std::runtime_error("Unable to open scoring basis file: " + filename);
+    }
+
+    std::string line;
+    if (!std::getline(infile, line)) {
+        throw std::runtime_error("Scoring basis file is empty: " + filename);
+    }
+
+    std::stringstream header_stream(line);
+    std::vector<std::string> headers;
+    std::string token;
+    while (std::getline(header_stream, token, ',')) {
+        headers.push_back(token);
+    }
+
+    if (headers.size() != 3 ||
+        headers[0] != "src_categ" ||
+        headers[1] != "low_div" ||
+        headers[2] != "high_div") {
+        throw std::runtime_error(
+            "Invalid scoring basis header in " + filename +
+            ". Expected: src_categ,low_div,high_div");
+    }
+
+    ScoringWeights weights;
+    weights.low_div.reserve(EXPECTED_COMPONENT_COUNT);
+    weights.high_div.reserve(EXPECTED_COMPONENT_COUNT);
+
+    size_t row_index = 0;
+    while (std::getline(infile, line)) {
+        if (line.empty()) {
+            continue;
+        }
+
+        std::stringstream row_stream(line);
+        std::vector<std::string> row_fields;
+        while (std::getline(row_stream, token, ',')) {
+            row_fields.push_back(token);
+        }
+
+        if (row_fields.size() != 3) {
+            throw std::runtime_error(
+                "Invalid scoring row format at line " + std::to_string(row_index + 2) +
+                " in " + filename);
+        }
+
+        if (row_index >= EXPECTED_COMPONENT_COUNT) {
+            throw std::runtime_error(
+                "Too many scoring rows in " + filename +
+                ". Expected exactly " + std::to_string(EXPECTED_COMPONENT_COUNT));
+        }
+
+        if (row_fields[0] != expected_categories[row_index]) {
+            throw std::runtime_error(
+                "Scoring category mismatch at line " + std::to_string(row_index + 2) +
+                " in " + filename + ". Expected '" + expected_categories[row_index] +
+                "', got '" + row_fields[0] + "'");
+        }
+
+        try {
+            weights.low_div.push_back(std::stod(row_fields[1]));
+            weights.high_div.push_back(std::stod(row_fields[2]));
+        } catch (const std::exception& e) {
+            throw std::runtime_error(
+                "Invalid numeric value at line " + std::to_string(row_index + 2) +
+                " in " + filename + ": " + e.what());
+        }
+
+        ++row_index;
+    }
+
+    if (row_index != EXPECTED_COMPONENT_COUNT) {
+        throw std::runtime_error(
+            "Missing scoring rows in " + filename +
+            ". Expected " + std::to_string(EXPECTED_COMPONENT_COUNT) +
+            ", found " + std::to_string(row_index));
+    }
+
+    return weights;
+}
+
+const ScoringWeights& get_scoring_weights() {
+    static const std::string SCORING_BASIS =
+        "/home/dev/stock/scrn_comp/input/scoring_basis.csv";
+    static const ScoringWeights weights = load_scoring_weights(SCORING_BASIS);
+    return weights;
 }
 
 
@@ -783,16 +903,16 @@ ScreenerScore calculate_component_scores(const ScreenerData& data) {
     score.scr_eps_growth = score_eps_growth(data.eps_diluted_1yr, data.eps_diluted_3yr);
     score.scr_dividend_yield = score_dividend_yield(data.dividend_yield);
     score.scr_buyback_yield = score_buyback_yield(data.share_buyback_yield);
+    score.scr_economic_moat = score_economic_moat(data.economic_moat);
 
     score.scoring_algoritm_low_div =
         std::numeric_limits<double>::quiet_NaN();
 
     score.scoring_algoritm_high_div =
         std::numeric_limits<double>::quiet_NaN();
-
     score.scoring_algoritm_low_div = scoring_algoritm_low_div(score);
     score.scoring_algoritm_high_div = scoring_algoritm_high_div(score);
-    score.scr_economic_moat = score_economic_moat(data.economic_moat);
+    score.scoring_algoritm_high_div = scoring_algoritm_high_div(score);
 
     return score;
 }
@@ -814,8 +934,16 @@ double calculate_weighted_score(
         score.scr_mispricing,
         score.scr_eps_growth,
         score.scr_dividend_yield,
-        score.scr_buyback_yield
+        score.scr_buyback_yield,
+        score.scr_economic_moat
     };
+
+    if (weights.size() != components.size()) {
+        throw std::invalid_argument(
+            "Weight count does not match component count. weights=" +
+            std::to_string(weights.size()) + ", components=" +
+            std::to_string(components.size()));
+    }
 
     double weighted_total = 0.0;
     double available_weight = 0.0;
@@ -839,46 +967,12 @@ double calculate_weighted_score(
 
 
 double scoring_algoritm_low_div(const ScreenerScore& score) {
-
-    const std::vector<double> weights = {
-         9,  // Debt to Equity
-         8,  // Solvency
-         5,  // Current Ratio
-         9,  // Profitability
-         8,  // ROE
-         8,  // ROIC
-        10,  // Net Margin
-        10,  // FCF Margin
-         8,  // Mispricing
-         8,  // EPS Growth
-         2,  // Dividend Yield
-         5,  // Buyback Yield
-        10   // Economic Moat
-    };
-
-    return calculate_weighted_score(score, weights);
+    return calculate_weighted_score(score, get_scoring_weights().low_div);
 }
 
 
 double scoring_algoritm_high_div(const ScreenerScore& score) {
-
-    const std::vector<double> weights = {
-         9,  // Debt to Equity
-         9,  // Solvency
-         5,  // Current Ratio
-         7,  // Profitability
-         5,  // ROE
-         6,  // ROIC
-         7,  // Net Margin
-        13,  // FCF Margin
-         5,  // Mispricing
-         5,  // EPS Growth
-        15,  // Dividend Yield
-         5,  // Buyback Yield
-         9   // Economic Moat
-    };
-
-    return calculate_weighted_score(score, weights);
+    return calculate_weighted_score(score, get_scoring_weights().high_div);
 }
 
 

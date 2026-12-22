@@ -40,7 +40,8 @@ scrn_comp/
 │   └── src/
 │       └── parse_screener_data.cpp
 ├── input/
-│   └── screener_data.csv
+│   ├── screener_data.csv
+│   └── scoring_basis.csv
 ├── output/
 │   ├── clean_screener_data.csv
 │   ├── company_pages/
@@ -66,6 +67,10 @@ Generated output files can be recreated by running the project workflow.
 ## Screener Input Files
 
 Original screener exports use a consistent filename convention. Each filename identifies the version and the filters used to produce that screener.
+
+The scoring parser also reads a scoring-basis file:
+
+- `input/scoring_basis.csv` – component-weight definitions for both overall scoring algorithms.
 
 ### Filename convention
 
@@ -198,6 +203,41 @@ The project calculates two overall scores:
 
 Both scores are written to the cleaned CSV and displayed in the company detail reports. The exact component weights and formulas are defined in the C++ source code.
 
+### Scoring basis CSV (exact contract)
+
+Overall score weights are loaded once at startup from `input/scoring_basis.csv`.
+
+The parser enforces an exact schema and fails fast if it does not match.
+
+Required header (exactly):
+
+```csv
+src_categ,low_div,high_div
+```
+
+Required category rows in this exact order (first column, exact values):
+
+1. `wt_debt_to_equity`
+2. `wt_solvency`
+3. `wt_current_ratio`
+4. `wt_profitability`
+5. `wt_roe`
+6. `wt_roic`
+7. `wt_net_margin`
+8. `wt_fcf_margin`
+9. `wt_mispricing`
+10. `wt_eps_growth`
+11. `wt_dividend_yield`
+12. `wt_buyback_yield`
+13. `wt_economic_moat`
+
+Validation behavior:
+
+- Header must match exactly (`src_categ,low_div,high_div`).
+- Category names must match exactly, including order.
+- Extra rows, missing rows, malformed rows, or non-numeric low/high values cause a runtime failure.
+- Category/header comparisons are strict; extra spaces or case changes are treated as mismatches.
+
 ## HTML Reports
 
 The Python report generator reads `output/clean_screener_data.csv` and creates the HTML output.
@@ -278,20 +318,6 @@ cpp/bin/parse_screener_data
 | `output/clean_screener_data.csv` | Normalized company data, component scores, and overall scores |
 | `output/screener_results.html` | Interactive company comparison table |
 | `output/company_pages/<ticker>.html` | Individual company detail report |
-
-## Development TODO
-
-- [x] Establish consistent screener input filename conventions.
-- [x] Standardize field names across screener inputs.
-- [x] Add economic moat as a scoring component.
-- [x] Calculate component scores.
-- [x] Calculate low-dividend and high-dividend overall scores.
-- [x] Generate the cleaned CSV output.
-- [x] Generate the interactive HTML screener.
-- [x] Generate individual company detail pages with related metrics and scores.
-- [ ] Continue validating parser behavior against all source screener layouts.
-- [ ] Verify that all screener exports and field variations are handled correctly.
-- [ ] Document the exact component weights and scoring formulas.
 
 ## Project Location
 
