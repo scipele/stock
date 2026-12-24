@@ -18,6 +18,7 @@ BASE_DIR = Path("/home/dev/stock/gain_loss")
 OUTPUT_DIR = BASE_DIR / "output"
 INPUT_FILE = OUTPUT_DIR / "gain_loss.csv"
 TRANSACTIONS_FILE = OUTPUT_DIR / "transactions.csv"
+POSITIONS_FILE = OUTPUT_DIR / "positions.csv"
 OUTPUT_FILE = OUTPUT_DIR / "gain_loss.html"
 
 
@@ -233,6 +234,73 @@ def load_current_positions_cost_basis(positions_file):
             positions[key] = {"qty": qty, "cost": cost}
 
     return positions
+
+
+def load_current_positions_unrealized_total(positions_file):
+    if not positions_file.exists():
+        return None
+
+    total_market_value = 0.0
+    total_cost_basis = 0.0
+    current_header = None
+
+    with open(positions_file, "r", newline="", encoding="utf-8-sig") as f:
+        reader = csv.reader(f)
+        for row in reader:
+            if not row:
+                continue
+
+            cells = [str(cell or "").strip() for cell in row]
+            if (
+                "Symbol" in cells
+                and "Description" in cells
+                and "Asset Type" in cells
+                and "Cost Basis" in cells
+            ):
+                market_col = None
+                for candidate in ("Mkt Val (Market Value)", "Mkt Val", "Market Value"):
+                    if candidate in cells:
+                        market_col = candidate
+                        break
+                if market_col is None:
+                    current_header = None
+                    continue
+
+                current_header = {name: idx for idx, name in enumerate(cells)}
+                current_header["_market_col_name"] = market_col
+                continue
+
+            if current_header is None:
+                continue
+
+            symbol_idx = current_header.get("Symbol", -1)
+            desc_idx = current_header.get("Description", -1)
+            asset_idx = current_header.get("Asset Type", -1)
+            cost_idx = current_header.get("Cost Basis", -1)
+            market_idx = current_header.get(current_header["_market_col_name"], -1)
+            max_idx = max(symbol_idx, desc_idx, asset_idx, cost_idx, market_idx)
+            if max_idx < 0 or max_idx >= len(cells):
+                continue
+
+            symbol = cells[symbol_idx]
+            desc_text = cells[desc_idx]
+            asset_text = cells[asset_idx]
+            if not symbol or symbol in {"Cash & Cash Investments", "Positions Total"}:
+                continue
+            if asset_text != "Equity":
+                continue
+            if not is_individual_stock(symbol, desc_text):
+                continue
+
+            market_value = parse_money(cells[market_idx])
+            cost_basis = parse_money(cells[cost_idx])
+            if market_value == 0.0 and cost_basis == 0.0:
+                continue
+
+            total_market_value += market_value
+            total_cost_basis += cost_basis
+
+    return total_market_value - total_cost_basis
 
 
 def yfinance_symbol(symbol):
@@ -489,6 +557,52 @@ def build_unrealized_market_value_series(records, start_date, end_date):
     expected_days = (end_date - start_date).days + 1
     if len(series) < expected_days:
         series = [0.0] * (expected_days - len(series)) + series
+
+    return series, price_lookup
+
+
+def build_unrealized_from_positions_snapshot_series(positions_file, start_date, end_date):
+    """
+    Build unrealized gain/loss from the current positions snapshot
+    (positions.csv Equity stocks), using cost/share and quantity.
+
+    For each day:
+        unrealized = sum(qty * (close_day - cost_share))
+
+    This anchors the result to the broker snapshot rather than reconstructed
+    transaction lots, which can diverge from broker cost basis due to
+    adjustments (wash sales, corporate actions, etc.).
+    """
+    positions = load_current_positions_cost_basis(positions_file)
+    if not positions:
+        days = (end_date - start_date).days + 1
+        return [0.0] * max(days, 0), {}
+
+    symbols = sorted(
+        {
+            key.split("|", 1)[1] if "|" in key else key
+            for key in positions.keys()
+        }
+    )
+    if not symbols:
+        days = (end_date - start_date).days + 1
+        return [0.0] * max(days, 0), {}
+
+    price_lookup = build_daily_price_lookup(symbols, start_date, end_date)
+
+    series = []
+    day = start_date
+    while day <= end_date:
+        total_unrealized = 0.0
+        for key, pos in positions.items():
+            symbol = key.split("|", 1)[1] if "|" in key else key
+            close_price = price_lookup.get(symbol, {}).get(day)
+            if close_price is None:
+                continue
+            total_unrealized += pos["qty"] * (close_price - pos["cost"])
+
+        series.append(round(total_unrealized, 2))
+        day += timedelta(days=1)
 
     return series, price_lookup
 
@@ -1158,6 +1272,11 @@ if len(sys.argv) >= 3:
     if arg_start is not None and arg_end is not None:
         period_start = arg_start
         period_end = arg_end
+else:
+    # Keep unrealized values current by default (realized remains flat on no-trade days).
+    today = datetime.now().date()
+    if today > period_end:
+        period_end = today
 
 if period_start > period_end:
     period_start, period_end = period_end, period_start
@@ -1185,11 +1304,25 @@ realized_metrics = compute_realized_metrics(
 )
 
 transaction_records = load_transaction_records(TRANSACTIONS_FILE)
-unrealized_market_value_series, price_lookup = build_unrealized_market_value_series(
-    transaction_records,
+unrealized_market_value_series, price_lookup = build_unrealized_from_positions_snapshot_series(
+    POSITIONS_FILE,
     period_start,
     period_end,
 )
+positions_unrealized_total = load_current_positions_unrealized_total(POSITIONS_FILE)
+positions_unrealized_text = ""
+if positions_unrealized_total is not None:
+    if unrealized_market_value_series:
+        # Ensure final plotted unrealized value matches broker snapshot exactly.
+        unrealized_market_value_series[-1] = round(positions_unrealized_total, 2)
+
+    model_unrealized_last = unrealized_market_value_series[-1] if unrealized_market_value_series else 0.0
+    model_to_snapshot_delta = model_unrealized_last - positions_unrealized_total
+    positions_unrealized_text = (
+        f"Current Positions Snapshot Unrealized (positions.csv Equity stocks): {fmt_total(positions_unrealized_total)}"
+        f"<br/>Chart Unrealized vs Snapshot Delta: {fmt_total(model_to_snapshot_delta)}"
+    )
+
 net_cumulative = [
     round(realized + unrealized, 2)
     for realized, unrealized in zip(cumulative_totals, unrealized_market_value_series)
@@ -1402,7 +1535,7 @@ page = f"""<!DOCTYPE html>
             <div class="summary-title">Summary Statistics</div>
             <div class="period-total">Total Gain for Period Entered &nbsp; {fmt_total(total_gain)}</div>
             <div class="period-metrics">
-                {f"Realized Return (validated trading-capital basis): {fmt_percent(realized_metrics['period_return'])}<br/>CAGR (annualized over {realized_metrics['period_days']} calendar days): {fmt_percent(realized_metrics['cagr'])}<br/>Average Trading Capital (daily tied-up cost basis): {fmt_total(realized_metrics['avg_trading_capital'])}<br/>Completed Transactions (sell count): {realized_metrics['sell_transactions_count']}<br/>Trading Days in Period: {realized_metrics['trade_days']}<br/>Account/Symbol Books Included: {realized_metrics['all_keys']}<br/>{voo_summary_text}" if realized_metrics and realized_metrics['cagr'] is not None else "CAGR unavailable for this period."}
+                {f"Realized Return (validated trading-capital basis): {fmt_percent(realized_metrics['period_return'])}<br/>CAGR (annualized over {realized_metrics['period_days']} calendar days): {fmt_percent(realized_metrics['cagr'])}<br/>Average Trading Capital (daily tied-up cost basis): {fmt_total(realized_metrics['avg_trading_capital'])}<br/>Completed Transactions (sell count): {realized_metrics['sell_transactions_count']}<br/>Trading Days in Period: {realized_metrics['trade_days']}<br/>Account/Symbol Books Included: {realized_metrics['all_keys']}<br/>{voo_summary_text}<br/>{positions_unrealized_text}" if realized_metrics and realized_metrics['cagr'] is not None else "CAGR unavailable for this period."}
             </div>
         </div>
     <div class=\"chart-block\">
