@@ -13,6 +13,7 @@ df = pd.read_csv(CSV_PATH)
 display_names = {
     "screener_index_str": "Screeners",
     "Company": "Company",
+    "Stock_Exchange": "Exchange",
     "Ticker": "Ticker",
     "Market_Cap": "Mkt Cap",
     "Last_Price": "Price",
@@ -64,6 +65,19 @@ import re
 DETAIL_DIR = OUT_PATH.parent / "company_pages"
 DETAIL_DIR.mkdir(parents=True, exist_ok=True)
 
+def clean_text(value):
+    if pd.isna(value):
+        return ""
+    return str(value).strip()
+
+
+def build_company_slug(exchange, ticker):
+    exchange_value = clean_text(exchange)
+    ticker_value = clean_text(ticker)
+    slug_source = f"{exchange_value}_{ticker_value}" if exchange_value else ticker_value
+    return re.sub(r"[^A-Za-z0-9_-]", "_", slug_source).lower()
+
+
 def score_color(score):
     """Convert a 0-100 score into a red-to-green color."""
     try:
@@ -100,13 +114,15 @@ def score_badge(value):
     )
 
 def generate_company_report(row):
-    ticker = str(row["Ticker"]).strip()
-    company = str(row["Company"]).strip()
-    safe_ticker = re.sub(r"[^A-Za-z0-9_-]", "_", ticker)
+    exchange = clean_text(row.get("Exchange", ""))
+    ticker = clean_text(row["Ticker"])
+    company = clean_text(row["Company"])
+    safe_ticker = build_company_slug(exchange, ticker)
 
     # Organize company information and its related score together.
     sections = {
         "Company Overview": [
+            ("Exchange", None),
             ("Market Cap", None),
             ("Price", None),
             ("Ccy", None),
@@ -371,7 +387,9 @@ h2 {{
 <div class="page-header">
     <div class="header-title">
         <h1>{html.escape(company)}</h1>
-        <div class="subtitle">Ticker: {html.escape(ticker)}</div>
+        <div class="subtitle">
+            Ticker: {html.escape(f"{exchange}:{ticker}" if exchange else ticker)}
+        </div>
     </div>
     <div class="overall-scores">
         {overall_scores}
@@ -403,12 +421,13 @@ for _, row in df.iterrows():
 print(f"Generated {len(df)} company reports in {DETAIL_DIR}")
 
 # Make ticker symbols clickable in the main screener table.
-df["Ticker"] = df["Ticker"].apply(
-    lambda ticker: (
+df["Ticker"] = df.apply(
+    lambda row: (
         f'<a class="ticker-link" href="company_pages/'
-        f'{re.sub(r"[^A-Za-z0-9_-]", "_", str(ticker).strip()).lower()}.html">'
-        f'{html.escape(str(ticker))}</a>'
-    )
+        f'{build_company_slug(row.get("Exchange", ""), row["Ticker"])}.html">'
+        f'{html.escape(clean_text(row["Ticker"]))}</a>'
+    ),
+    axis=1
 )
 
 html_table = df.to_html(
@@ -567,7 +586,7 @@ page = f"""<!DOCTYPE html>
     </head>
     <body>
       <h1>Stock Screener Results</h1>
-      <div class="subtitle">{len(df)} companies · Click any column header to sort · Use the search box or per-column filters · Scroll horizontally for all columns</div>
+      <div class="subtitle">{len(df)} companies · Click any column header to sort · Use the search box or per-column filters (Div Yield % supports &gt;, &lt;, &gt;=, &lt;=, =, and ranges like 2..5) · Scroll horizontally for all columns</div>
 
       {html_table}
 
@@ -579,6 +598,53 @@ page = f"""<!DOCTYPE html>
     <script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.print.min.js"></script>
     <script>
     $(document).ready(function() {{
+      function parseNumericCell(value) {{
+        if (value === null || value === undefined) return NaN;
+        var text = $('<div>').html(String(value)).text().trim();
+        if (text === '') return NaN;
+        var normalized = text.replace(/,/g, '').replace(/%/g, '');
+        var number = parseFloat(normalized);
+        return isNaN(number) ? NaN : number;
+      }}
+
+      function matchesNumericExpression(value, expression) {{
+        if (!expression) return true;
+        if (isNaN(value)) return false;
+
+        var expr = String(expression).trim();
+        if (expr === '') return true;
+
+        var rangeMatch = expr.match(/^(-?\\d+(?:\\.\\d+)?)\\s*\\.\\.\\s*(-?\\d+(?:\\.\\d+)?)$/);
+        if (rangeMatch) {{
+          var minValue = parseFloat(rangeMatch[1]);
+          var maxValue = parseFloat(rangeMatch[2]);
+          if (isNaN(minValue) || isNaN(maxValue)) return false;
+          var lower = Math.min(minValue, maxValue);
+          var upper = Math.max(minValue, maxValue);
+          return value >= lower && value <= upper;
+        }}
+
+        var opMatch = expr.match(/^(>=|<=|>|<|=)\\s*(-?\\d+(?:\\.\\d+)?)$/);
+        if (opMatch) {{
+          var operator = opMatch[1];
+          var target = parseFloat(opMatch[2]);
+          if (isNaN(target)) return false;
+          if (operator === '>') return value > target;
+          if (operator === '>=') return value >= target;
+          if (operator === '<') return value < target;
+          if (operator === '<=') return value <= target;
+          if (operator === '=') return value === target;
+          return false;
+        }}
+
+        var exactValue = parseFloat(expr);
+        if (!isNaN(exactValue)) {{
+          return value === exactValue;
+        }}
+
+        return false;
+      }}
+
       // Add second header row for per-column filters
       $('#screener thead tr').clone(true).addClass('filters').appendTo('#screener thead');
       $('#screener thead tr.filters th').each(function() {{
@@ -602,8 +668,36 @@ page = f"""<!DOCTYPE html>
         }},
         initComplete: function() {{
           var api = this.api();
+          var divYieldColIdx = -1;
+          api.columns().eq(0).each(function(colIdx) {{
+            var headerText = $(api.column(colIdx).header()).text().trim();
+            if (headerText === 'Div Yield %') {{
+              divYieldColIdx = colIdx;
+              $('input', $('.filters th')[colIdx]).attr('placeholder', 'e.g. >3.0 or 2..5');
+            }}
+          }});
+
+          var divYieldFilterExpression = '';
+          $.fn.dataTable.ext.search.push(function(settings, data, dataIndex) {{
+            if (settings.nTable.id !== 'screener') {{
+              return true;
+            }}
+            if (divYieldColIdx === -1 || divYieldFilterExpression === '') {{
+              return true;
+            }}
+
+            var value = parseNumericCell(data[divYieldColIdx]);
+            return matchesNumericExpression(value, divYieldFilterExpression);
+          }});
+
           api.columns().eq(0).each(function(colIdx) {{
             $('input', $('.filters th')[colIdx]).on('keyup change clear', function() {{
+              if (colIdx === divYieldColIdx) {{
+                divYieldFilterExpression = this.value.trim();
+                api.draw();
+                return;
+              }}
+
               if (api.column(colIdx).search() !== this.value) {{
                 api.column(colIdx).search(this.value).draw();
               }}

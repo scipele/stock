@@ -18,6 +18,7 @@
 struct ScreenerData {
     int record_index;
     std::string screener_index_str;
+    std::string stock_exchange;
     std::string ticker;
     std::string company;
     double market_cap;
@@ -79,7 +80,7 @@ int read_screener_names_found(
     std::vector<ScreenerData>& screener_data);
 
 bool matches_screener_naming_pattern(const std::string& str);
-bool field_names_match_pattern(const std::string& str, int line_number);
+bool field_names_match_pattern(const std::string& str);
 
 bool parse_screener_data(std::ifstream& infile,
                          std::vector<ScreenerData>& screener_data,
@@ -92,6 +93,7 @@ double parse_mispricing(std::string str);
 double parse_market_cap(std::string str);
 
 std::string trim(const std::string& str);
+void parse_exchange_and_ticker(const std::string& exchange_ticker, std::string& stock_exchange, std::string& ticker);
 
 double parse_number(const std::string& str);
 
@@ -153,7 +155,7 @@ int main() {
 
 
 
-int read_screener_names_found(std::ifstream& infile, 
+int read_screener_names_found(std::ifstream& infile,
 
     std::vector<std::string>& screener_names_found, std::vector<ScreenerData>& screener_data) {
     std::unordered_map<std::string, int> current_tickers;
@@ -164,36 +166,43 @@ int read_screener_names_found(std::ifstream& infile,
         return -1;
     }
 
-    std::cout << std::left << std::setw(45) << "Found screener name" << "Fields Matched" << std::endl;
+    // Detailed per-screener progress logging (disabled for cleaner summary output).
+    // std::cout << std::left << std::setw(45) << "Found screener name" << "Fields Matched" << std::endl;
 
     std::string line;
     int screener_count = 0;
     
     while (std::getline(infile, line)) {
-        int field_match_count = 0;
+        line = trim(line);
+
         if (matches_screener_naming_pattern(line)) {
             screener_names_found.push_back(line);
-            std::cout << std::left << std::setw(45) << line;
-    
-            std::getline(infile, line);  // skip the line that follows the screener name
-            for (int i = 0; i < 11; ++i) {
-                std::getline(infile, line);
-                if (field_names_match_pattern(line, i)) {
-                    ++field_match_count;
-                } else {
-                    std::cout << "\tField names do not match pattern: " << line << std::endl;
+            // std::cout << std::left << std::setw(45) << line;
+
+            bool field_header_found = false;
+            while (std::getline(infile, line)) {
+                line = trim(line);
+
+                if (line.find("SECTION_BREAK") != std::string::npos) {
+                    break;
+                }
+
+                if (field_names_match_pattern(line)) {
+                    field_header_found = true;
+                    break;
                 }
             }
 
-            if (field_match_count == 11) {
-                std::cout << "Yes" << std::endl;
+            if (field_header_found) {
+                // std::cout << "Yes" << std::endl;
                 ++screener_count;
                 // Parse all company records for this screener
                 if (!parse_screener_data(infile, screener_data, screener_count, record_index, current_tickers)) {
                     break;
                 }
             } else {
-                std::cout << "No" << std::endl;
+                // std::cout << "\tCould not find Company header after screener name." << std::endl;
+                // std::cout << "No" << std::endl;
             }
         }
     }
@@ -216,33 +225,8 @@ bool matches_screener_naming_pattern(const std::string& str) {
 }
 
 
-bool field_names_match_pattern(const std::string& str, int line_number) {
-    
-    std::string pattern[11];
-
-    pattern[0] = "Company\tMarket Cap\tLast Price\tMispricing";
-    pattern[1] = "Intrinsic Value (Base Case)";
-    pattern[2] = "P/E\tP/E";
-    pattern[3] = "1-Y Forward";
-    pattern[4] = "Solvency Score\tDebt to Equity\tCurrent Ratio\tProfitability Score\tROE\tROIC\tNet Margin\tNet Margin";
-    pattern[5] = "3Y Average";
-    pattern[6] = "FCF Margin\tEPS (Diluted)";
-    pattern[7] = "1-Y Est. CAGR";
-    pattern[8] = "EPS (Diluted)";
-    pattern[9] = "3-Y CAGR";
-    pattern[10] = "Share Buyback Yield\tDividend Yield\tEconomic Moat";
-
-    if (str == pattern[line_number]) {
-        return true;
-    } else {
-        // debug print
-        std::cout   << "Checking line " << line_number << " vs Expected pattern:\n"
-                    << str << "\n"
-                    << pattern[line_number]
-                    << std::endl;
-    }
-    std::cerr << "Line " << line_number << " does not match the expected pattern: " << str << std::endl;
-    return false;
+bool field_names_match_pattern(const std::string& str) {
+    return str.rfind("Company\t", 0) == 0;
 }
 
 
@@ -256,111 +240,99 @@ bool parse_screener_data(
     constexpr char SCREENER_INDEX_DELIMITER = '|';
     std::string line;
 
+    auto is_section_break_line = [](const std::string& value) {
+        return value.find("SECTION_BREAK") != std::string::npos;
+    };
+
+    auto is_separator_line = [](const std::string& value) {
+        return !value.empty() && value.find_first_not_of('*') == std::string::npos;
+    };
+
+    auto read_next_non_empty_line = [&](std::string& out_line) -> bool {
+        while (std::getline(infile, out_line)) {
+            out_line = trim(out_line);
+            if (out_line.empty()) {
+                continue;
+            }
+            if (is_separator_line(out_line)) {
+                continue;
+            }
+            return true;
+        }
+        return false;
+    };
+
     while (std::getline(infile, line)) {
 
         line = trim(line);
 
-        // Stop at section break (including surrounding asterisk lines)
-        if (line.find("SECTION_BREAK") != std::string::npos) {
+        // Stop at section break
+        if (is_section_break_line(line)) {
             return true;
         }
 
-        if (!line.empty() &&
-            line.find_first_not_of('*') == std::string::npos) {
-            std::string next_line;
-
-            if (std::getline(infile, next_line)) {
-                if (next_line.find("SECTION_BREAK") != std::string::npos) {
-                    return true;
-                }
-            }
-
-            // Not a section break; continue processing
-            line = trim(next_line);
-        }
-
-        // Skip blank lines
-        if (line.empty()) continue;
-
-        // Stop when section break is encountered
-        if (line.find("SECTION_BREAK") != std::string::npos) {
-            return true;
+        if (line.empty() || is_separator_line(line)) {
+            continue;
         }
 
         ScreenerData data;
-        // Read company name
         data.company = line;
 
-        // Read ticker
-        if (!std::getline(infile, data.ticker)) return false;
-        data.ticker = trim(data.ticker);
-
-        // Read market cap and last price
-        if (!std::getline(infile, line)) return false;
-
+        // New software export uses consistent line breaks for per-stock fields.
+        // After company name, collect 21 scalar fields in order.
         std::vector<std::string> fields;
-        std::stringstream ss(line);
-
-        while (std::getline(ss, line, '\t')) {
-            fields.push_back(trim(line));
-        }
-
-        // Read price change line
-        if (!std::getline(infile, line)) return false;
-        std::string price_change = trim(line);
-
-        // Read remaining financial data until all 19 fields are collected
-        while (fields.size() < 19 && std::getline(infile, line)) {
-
-            std::stringstream ss2(line);
-
-            while (std::getline(ss2, line, '\t')) {
-                fields.push_back(trim(line));
+        fields.reserve(21);
+        for (int i = 0; i < 21; ++i) {
+            std::string value;
+            if (!read_next_non_empty_line(value)) {
+                return false;
             }
+
+            if (is_section_break_line(value)) {
+                std::cerr << "Unexpected section break while parsing record for company: "
+                          << data.company << std::endl;
+                return false;
+            }
+
+            fields.push_back(value);
         }
 
-        // Debug print all fields
-        std::cout << "\nDEBUG: Fields found for " << data.ticker
-          << ": " << fields.size() << std::endl;
-
-        for (size_t i = 0; i < fields.size(); ++i) {
-            std::cout << i << " | [" << fields[i] << "]" << std::endl;
-        }
-        
-        if (fields.size() != 19) {
+        if (fields.size() != 21) {
             std::cerr << "Incorrect field count for "
-                      << data.ticker << ": "
+                      << data.company << ": "
                       << fields.size() << std::endl;
             return false;
         }
+
         try {
+            parse_exchange_and_ticker(fields[0], data.stock_exchange, data.ticker);
             data.screener_index_str  = std::to_string(screener_count);
-            data.market_cap          = parse_market_cap(fields[0]);
-            data.currency            = (fields[1].find("AU$") != std::string::npos) ? "AUD" : "USD";
-            data.last_price          = parse_number(fields[1]);
-            data.price_change        = parse_number(price_change);
-            data.mispricing          = parse_mispricing(fields[2]);
+            data.mispricing          = parse_mispricing(fields[1]);
+            data.market_cap          = parse_market_cap(fields[2]);
+            data.currency            = (fields[3].find("AU$") != std::string::npos) ? "AUD" : "USD";
+            data.last_price          = parse_number(fields[3]);
+            data.price_change        = parse_number(fields[4]);
 
-            data.p_e_current         = parse_number(fields[3]);
-            data.p_e_forward         = parse_number(fields[4]);
-            data.solvency_score      = parse_number(fields[5]);
-            data.debt_to_equity      = parse_number(fields[6]);
-            data.current_ratio       = parse_number(fields[7]);
-            data.profitability_score = parse_number(fields[8]);
+            data.p_e_current         = parse_number(fields[5]);
+            data.p_e_forward         = parse_number(fields[6]);
+            data.solvency_score      = parse_number(fields[7]);
+            data.debt_to_equity      = parse_number(fields[8]);
+            data.current_ratio       = parse_number(fields[9]);
+            data.profitability_score = parse_number(fields[10]);
 
-            data.roe                 = parse_number(fields[9]);
-            data.roic                = parse_number(fields[10]);
-            data.net_margin_current  = parse_number(fields[11]);
-            data.net_margin_3yr_avg  = parse_number(fields[12]);
-            data.fcf_margin          = parse_number(fields[13]);
+            data.roe                 = parse_number(fields[11]);
+            data.roic                = parse_number(fields[12]);
+            data.net_margin_current  = parse_number(fields[13]);
+            data.net_margin_3yr_avg  = parse_number(fields[14]);
+            data.fcf_margin          = parse_number(fields[15]);
 
-            data.eps_diluted_1yr     = parse_number(fields[14]);
-            data.eps_diluted_3yr     = parse_number(fields[15]);
+            data.eps_diluted_1yr     = parse_number(fields[16]);
+            data.eps_diluted_3yr     = parse_number(fields[17]);
 
-            data.share_buyback_yield = parse_number(fields[16]);
-            data.dividend_yield      = parse_number(fields[17]);
+            data.share_buyback_yield = parse_number(fields[18]);
+            data.dividend_yield      = parse_number(fields[19]);
 
-            data.economic_moat       = fields[18];
+            data.economic_moat       = fields[20];
         }
         catch (const std::exception& e) {
             std::cerr << "Error parsing " << data.ticker
@@ -369,9 +341,11 @@ bool parse_screener_data(
         }
 
         // See if this ticker has already been encountered in this run.
-        auto existing_it = current_tickers.find(data.ticker);
+        std::string ticker_key = data.stock_exchange + ":" + data.ticker;
+        auto existing_it = current_tickers.find(ticker_key);
         if (existing_it != current_tickers.end()) {
-            std::cerr << "Duplicate ticker found: " << data.ticker << std::endl;
+            // Detailed duplicate log (disabled for cleaner summary output).
+            // std::cerr << "Duplicate ticker found: " << data.ticker << std::endl;
 
             int existing_data_index = existing_it->second;
             if (existing_data_index < 0 ||
@@ -407,7 +381,7 @@ bool parse_screener_data(
 
         ++record_index;
         data.record_index = record_index;
-        current_tickers[data.ticker] = static_cast<int>(screener_data.size());
+        current_tickers[ticker_key] = static_cast<int>(screener_data.size());
 
         // Store completed company record
         screener_data.push_back(data);
@@ -422,6 +396,14 @@ double parse_mispricing(std::string str) {
 
     std::transform(lower.begin(), lower.end(), lower.begin(),
         [](unsigned char c) { return std::tolower(c); });
+
+    if (lower.find("fairly valued") != std::string::npos) {
+        return 0.0;
+    }
+
+    if (lower.find("no data") != std::string::npos) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
 
     double value = parse_number(str);
 
@@ -460,6 +442,20 @@ double parse_market_cap(std::string str) {
     return parse_number(str) * multiplier;
 }
 
+void parse_exchange_and_ticker(const std::string& exchange_ticker, std::string& stock_exchange, std::string& ticker) {
+    std::string value = trim(exchange_ticker);
+    size_t separator = value.find(':');
+
+    if (separator == std::string::npos) {
+        stock_exchange.clear();
+        ticker = value;
+        return;
+    }
+
+    stock_exchange = trim(value.substr(0, separator));
+    ticker = trim(value.substr(separator + 1));
+}
+
 
 std::string trim(const std::string& str) {
     size_t first = str.find_first_not_of(" \t\r\n");
@@ -473,8 +469,23 @@ std::string trim(const std::string& str) {
 double parse_number(const std::string& str) {
     std::string value = trim(str);
 
-    if (value.empty() || value == "N/A") {
+    if (value.empty()) {
         return std::numeric_limits<double>::quiet_NaN();
+    }
+
+    std::string lower = value;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    if (lower == "n/a" || lower == "no data") {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+
+    const std::string unicode_minus = u8"−";
+    size_t minus_pos = value.find(unicode_minus);
+    while (minus_pos != std::string::npos) {
+        value.replace(minus_pos, unicode_minus.size(), "-");
+        minus_pos = value.find(unicode_minus, minus_pos + 1);
     }
 
     if (value.find("AU$") == 0) {
@@ -653,7 +664,7 @@ void write_clean_csv(
 
     // CSV header
     outfile
-        << "Ticker,Company,screener_index_str,Market_Cap,Last_Price,Currency,"
+        << "Stock_Exchange,Ticker,Company,screener_index_str,Market_Cap,Last_Price,Currency,"
         << "Price_Change,Mispricing,PE_Current,PE_Forward,"
         << "Solvency_Score,Debt_To_Equity,Current_Ratio,"
         << "Profitability_Score,ROE,ROIC,Net_Margin_Current,"
@@ -687,6 +698,7 @@ void write_clean_csv(
         const auto& score = screener_scores[i];
 
         outfile
+            << csv_escape(data.stock_exchange) << ","
             << csv_escape(data.ticker) << ","
             << csv_escape(data.company) << ","
             << csv_quote_always(data.screener_index_str) << ","

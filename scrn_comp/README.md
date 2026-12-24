@@ -27,7 +27,7 @@ Python HTML report generator
       |
       +----> output/screener_results.html
       |
-      +----> output/company_pages/<ticker>.html
+      +----> output/company_pages/<exchange>_<ticker>.html
 ```
 
 ## Directory Structure
@@ -45,8 +45,8 @@ scrn_comp/
 ├── output/
 │   ├── clean_screener_data.csv
 │   ├── company_pages/
-│   │   ├── adbe.html
-│   │   └── adea.html
+│   │   ├── nasdaq_adbe.html
+│   │   └── nasdaq_adea.html
 │   └── screener_results.html
 ├── py/
 │   └── create_report.py
@@ -124,7 +124,7 @@ The parser maps the screener's source labels to consistent field names so record
 | Source field | Standard field |
 |---|---|
 | Company | `company` |
-| Ticker | `ticker` |
+| Ticker (for example `NASDAQ:MSFT`) | `stock_exchange` + `ticker` |
 | Market Cap | `market_cap` |
 | Last Price | `last_price` |
 | Price Change | `price_change` |
@@ -257,7 +257,7 @@ The generated `output/screener_results.html` page contains an interactive table 
 
 ### Individual company detail pages
 
-A separate page is generated for each company in `output/company_pages/`. Filenames use the lowercase ticker symbol, for example `adbe.html`.
+A separate page is generated for each company in `output/company_pages/`. Filenames use the lowercase exchange and ticker, for example `nasdaq_adbe.html`.
 
 Company data is organized into the following sections:
 
@@ -284,10 +284,13 @@ The runner performs the following steps and stops immediately if a command fails
 
 1. Sets the project, executable, CSV, HTML, and Python virtual-environment paths.
 2. Creates the project working directory if necessary and changes into it.
-3. Runs `cpp/bin/parse_screener_data`.
-4. Checks that `output/clean_screener_data.csv` exists. If it does not, the runner exits with an error.
-5. Runs `py/create_report.py` using the Python interpreter in `/home/dev/py/.venv`.
-6. Opens `output/screener_results.html` with `xdg-open`.
+3. Rebuilds `cpp/bin/parse_screener_data` from `cpp/src/parse_screener_data.cpp`.
+4. Runs `cpp/bin/parse_screener_data`.
+5. Checks that `output/clean_screener_data.csv` exists and contains at least one data row.
+6. Deletes previously generated HTML files in `output/company_pages/*.html`.
+7. Runs `py/create_report.py` using the Python interpreter in `/home/dev/py/.venv`.
+8. Opens `output/screener_results.html` with `xdg-open`.
+9. If the script is launched in an interactive terminal window, it waits for Enter before closing.
 
 The runner passes the CSV and HTML paths to the Python script as its first and second command-line arguments:
 
@@ -317,7 +320,7 @@ cpp/bin/parse_screener_data
 |---|---|
 | `output/clean_screener_data.csv` | Normalized company data, component scores, and overall scores |
 | `output/screener_results.html` | Interactive company comparison table |
-| `output/company_pages/<ticker>.html` | Individual company detail report |
+| `output/company_pages/<exchange>_<ticker>.html` | Individual company detail report |
 
 ## Project Location
 
