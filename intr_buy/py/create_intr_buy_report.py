@@ -92,6 +92,25 @@ def format_index_labels(bitmask):
     return " | ".join(labels)
 
 
+def get_output_lock_path(file_path):
+    base_name = os.path.basename(file_path)
+    return os.path.join(
+        os.path.dirname(file_path),
+        f".~lock.{base_name}#"
+    )
+
+
+def clear_stale_output_lock(file_path):
+    lock_path = get_output_lock_path(file_path)
+    if not os.path.exists(lock_path):
+        return
+
+    os.remove(lock_path)
+    print(
+        f"       Removed stale lock file: {lock_path}"
+    )
+
+
 
 def main():
 
@@ -299,17 +318,27 @@ def main():
     # Save ODS
     # -------------------------------------------------
 
-        doc.storeAsURL(
-            uno.systemPathToFileUrl(
-                os.path.abspath(ODS_FILE)
-            ),
-            (
-                prop(
-                    "FilterName",
-                    "calc8"
+        output_path = os.path.abspath(ODS_FILE)
+        clear_stale_output_lock(output_path)
+
+        try:
+            doc.storeAsURL(
+                uno.systemPathToFileUrl(
+                    output_path
                 ),
+                (
+                    prop(
+                        "FilterName",
+                        "calc8"
+                    ),
+                )
             )
-        )
+        except Exception as exc:
+            raise RuntimeError(
+                f"Failed to write report file: {output_path}. "
+                "If the file is open in LibreOffice, close it and retry. "
+                f"Original error: {exc}"
+            ) from exc
 
         print(
             f"       Created: {ODS_FILE}"

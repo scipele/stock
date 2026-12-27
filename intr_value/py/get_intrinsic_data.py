@@ -205,26 +205,26 @@ def get_data(ticker, index_membership):
         except Exception as e:
             if result["DataQuality"] == "ok":
                 result["DataQuality"] = "no_revenue"
-            print(f"\n ERROR {ticker} financials: {type(e).__name__}: {e}", flush=True)
+            print(f"\n     ERROR {ticker} financials: {type(e).__name__}: {e}", flush=True)
 
         if result["Price"] <= 0 or result["SharesOutstanding"] <= 0:
             result["DataQuality"] = "missing_price_or_shares"
             
     except Exception as e:
         result["DataQuality"] = "fetch_failed"
-        print(f"\n ERROR {ticker}: {type(e).__name__}: {e}", flush=True)
+        print(f"\n     ERROR {ticker}: {type(e).__name__}: {e}", flush=True)
         
     return result
 
 def main():
-    print(" === Intrinsic Value – Data Gatherer (concurrent) ===")
+    print("     === Intrinsic Value – Data Gatherer (concurrent) ===")
     tickers = load_tickers(INPUT_FILE)
-    print(f" Loaded {len(tickers)} tickers")
+    print(f"     Loaded {len(tickers)} tickers")
     
     index_membership = load_index_membership()
-    print(f" Loaded {len(index_membership)} index map entries")
-    print(f" Loaded index map entries: {len(index_membership)}")
-    print(f" Using {MAX_WORKERS} parallel workers with pacing gaps...\n")
+    print(f"     Loaded {len(index_membership)} index map entries")
+    print(f"     Loaded index map entries: {len(index_membership)}")
+    print(f"     Using {MAX_WORKERS} parallel workers with pacing gaps...\n")
 
     rows = []
     completed = 0
@@ -237,13 +237,13 @@ def main():
                 data = future.result()
                 rows.append(data)
             except Exception as e:
-                print(f"\n {ticker}: exception {e}")
+                print(f"\n     {ticker}: exception {e}")
                 rows.append({
                     "Ticker": ticker,
                     "DataQuality": "fetch_failed",
                     "FetchedAt": datetime.now().isoformat(timespec="seconds"),
                 })
-            print(f"\r [{completed:3d}/{len(tickers)}] last: {ticker:<8}", end="", flush=True)
+            print(f"\r     [{completed:3d}/{len(tickers)}] last: {ticker:<8}", end="", flush=True)
             
     print("\n")
     ticker_order = {t: i for i, t in enumerate(tickers)}
@@ -266,16 +266,16 @@ def main():
         successful = sum(1 for r in rows if r.get("DataQuality") == "ok")
         with_errors = len(rows) - successful
 
-        print("\n" + "=" * 55)
-        print(" INTRINSIC VALUE DATA GATHERING COMPLETED")
-        print("=" * 55)
-        print(f" Tickers requested : {len(tickers)}")
-        print(f" Tickers processed : {len(rows)}")
-        print(f" Successful        : {successful}")
-        print(f" With data issues  : {with_errors}")
-        print(f" Output file       : {OUTPUT_FILE}")
-        print(f" Finished at       : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-        print("=" * 55)
+        print("\n     " + "=" * 55)
+        print("     INTRINSIC VALUE DATA GATHERING COMPLETED")
+        print("     " + "=" * 55)
+        print(f"     Tickers requested : {len(tickers)}")
+        print(f"     Tickers processed : {len(rows)}")
+        print(f"     Successful        : {successful}")
+        print(f"     With data issues  : {with_errors}")
+        print(f"     Output file       : {OUTPUT_FILE}")
+        print(f"     Finished at       : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        print("     " + "=" * 55)
 
 if __name__ == "__main__":
     main()

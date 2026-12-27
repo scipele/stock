@@ -64,7 +64,7 @@ def get_fundamentals(ticker):
 
 def main():
     tickers = load_tickers()
-    print(f"Loaded {len(tickers)} tickers")
+    print(f"        Loaded {len(tickers)} tickers")
     rows = []
     
     workers = min(NUM_WORKERS, len(tickers))
@@ -75,7 +75,7 @@ def main():
         
         for future in as_completed(future_map):
             completed += 1
-            print(f"\rProgress: {completed}/{total}", end="", flush=True)
+            print(f"\r        Progress: {completed}/{total}", end="", flush=True)
             rows.append(future.result())
     print()
 
@@ -85,7 +85,7 @@ def main():
         writer.writeheader()
         writer.writerows(rows)
 
-    print(f"\nCreated:\n{os.path.abspath(OUTPUT_FILE)}")
+    print(f"\n        Created: {os.path.abspath(OUTPUT_FILE)}")
 
 if __name__ == "__main__":
     main()

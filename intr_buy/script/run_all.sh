@@ -43,6 +43,21 @@ echo
 
 echo "   ================== Program #1 - Buy Opportunity Questions ======================="
 
+echo "   1.0 Make sure that you exported analysts ratings in Schwab research as follows:"
+echo "       - Go to Schwab research then stock screener"
+echo "       - [x] Schwab Equity Rating"
+echo "       - [x] Morningstar Rating"
+echo "       - [x] Morningstar Economic Moat"
+echo "       - [x] Market Edge Second Opinion Weekly"
+echo "       - Press 'Select All' then 'Export to CSV' with default name"
+read -p "       - Have you completed the export of analyst ratings? (y/n) " EXPORTED_ANALYST_RATINGS
+if [[ "$EXPORTED_ANALYST_RATINGS" != "y" ]]; then
+    echo "       - Please complete the export of analyst ratings before proceeding."
+    read -p "       - Press Enter to exit..."
+    exit 1
+else
+    echo "       - Analyst ratings export confirmed."
+fi
 read -p "   1.1  Include current positions? (y/n) " INCLUDE_CUR_POSITIONS
 read -p "   1.1a Include Dow tickers? (y/n) " INCLUDE_DOW
 read -p "   1.1b Include S&P 500 tickers? (y/n) " INCLUDE_SP500
@@ -101,8 +116,8 @@ if [[ "$INCLUDE_CUR_POSITIONS" == "y" ]]; then
         exit 1
     fi
 else
-    echo "     → Skipping current positions update."
-    echo "     → Current positions will be excluded from the scan."
+    echo "        → Skipping current positions update."
+    echo "        → Current positions will be excluded from the scan."
 fi
 
 echo
@@ -136,11 +151,11 @@ echo
 # ==========================================
 # 1.2 FUNDAMENTALS
 # ==========================================
-echo "1.2  Buy Opportunity Fundamentals"
+echo "   1.2  Buy Opportunity Fundamentals"
 
 if [[ "$UPDATE_FUNDAMENTALS" == "y" ]]; then
-    echo "     → Activating virtual environment and running fundamentals gatherer..."
-    echo "     Python program: $BUY_FUNDAMENTALS_SCRIPT"
+    echo "        → Activating virtual environment and running fundamentals gatherer..."
+    echo "        Python program: $BUY_FUNDAMENTALS_SCRIPT"
     source /home/dev/py/.venv/bin/activate
     python "$BUY_FUNDAMENTALS_SCRIPT"
     deactivate
@@ -331,14 +346,14 @@ if [[ "$RUN_CPP_COMBINER" == "y" ]]; then
 
     if [[ -x "$CPP_PROGRAM" ]]; then
         "$CPP_PROGRAM"
-        echo "     → Combiner execution complete."
+        echo "       Combiner execution complete."
     else
-        echo "     ERROR: C++ executable not found at $CPP_PROGRAM"
-        read -p "        Press Enter to exit..."
+        echo "       ERROR: C++ executable not found at $CPP_PROGRAM"
+        read -p "       Press Enter to exit..."
         exit 1
     fi
 else
-    echo "     → Skipping C++ dataset amalgamation engine."
+    echo "       Skipping C++ dataset amalgamation engine."
 fi
 
 echo
@@ -367,19 +382,19 @@ ELAPSED=$((END_TIME - START_TIME))
 
 echo
 echo "========================================="
-echo " All three programs completed"
-echo " Runtime: ${ELAPSED} seconds"
-echo " Output: $COMBINED_REPORT"
+echo "4.0   All three programs completed"
+echo "      Runtime: ${ELAPSED} seconds"
+echo "      Output: $COMBINED_REPORT"
 echo "========================================="
 echo
 
 # ==========================================
-# 4. OPEN LIBREOFFICE
+# 5. OPEN LIBREOFFICE
 # ==========================================
 if [[ "$CREATE_REPORT" == "y" ]]; then
     REPORT_FILE="$COMBINED_REPORT"
 
-    echo "4.  Opening report in LibreOffice..."
+    echo "5.  Opening report in LibreOffice..."
 
     if [[ ! -f "$REPORT_FILE" ]]; then
         echo "     WARNING: Report file not found at: $REPORT_FILE"
@@ -405,7 +420,7 @@ if [[ "$CREATE_REPORT" == "y" ]]; then
         exit 1
     fi
 else
-    echo "4.  Skipping LibreOffice open (report creation was skipped)."
+    echo "5.   Skipping LibreOffice open (report creation was skipped)."
 fi
 
-read -p "Press Enter to exit..."
+read -p "     Press Enter to exit..."
